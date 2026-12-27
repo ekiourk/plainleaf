@@ -869,6 +869,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc179d5a9febc067dc026c37f750662d63cafa8f35ebe6ff797acb44d38e195f"
 dependencies = [
  "caseless",
+ "emojis",
  "entities",
  "finl_unicode",
  "memchr-n",
@@ -1262,6 +1263,15 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "vswhom",
  "winreg",
+]
+
+[[package]]
+name = "emojis"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "589871e639330783bc20ad89d32ac1b049e02c273d96c907ca27478c8bc674a2"
+dependencies = [
+ "phf 0.13.1",
 ]
 
 [[package]]
@@ -4005,6 +4015,7 @@ name = "plainleaf-markdown"
 version = "0.1.0"
 dependencies = [
  "comrak",
+ "entities",
  "plainleaf-core",
  "proptest",
 ]

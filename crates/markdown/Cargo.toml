@@ -9,7 +9,9 @@ workspace = true
 
 [dependencies]
 plainleaf-core.workspace = true
-comrak.workspace = true
+comrak = { workspace = true, features = ["shortcodes"] }
+entities.workspace = true
 
 [dev-dependencies]
+plainleaf-core = { workspace = true, features = ["contract"] }
 proptest.workspace = true

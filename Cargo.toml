@@ -16,6 +16,7 @@ plainleaf-gpui = { path = "crates/gpui" }
 
 anyhow = "1"
 comrak = { version = "=1.4.0", default-features = false }
+entities = "1"
 gpui = { version = "=0.3.0" }
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
 mermaid-rs-renderer = { version = "=0.3.1", default-features = false }

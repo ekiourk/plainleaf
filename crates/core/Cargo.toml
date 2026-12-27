@@ -7,6 +7,10 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Shared checks for implementations of this crate's traits.
+contract = []
+
 [dependencies]
 unicode-segmentation.workspace = true
 
