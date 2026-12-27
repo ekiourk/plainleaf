@@ -42,6 +42,11 @@ impl Buffer {
         Self { document, display, new_parser, notify, worker: None }
     }
 
+    /// Chooses who hears about finished background parses.
+    pub fn set_notify(&mut self, notify: Notify) {
+        self.notify = notify;
+    }
+
     pub fn document(&self) -> &Document {
         &self.document
     }

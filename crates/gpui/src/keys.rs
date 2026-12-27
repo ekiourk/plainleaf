@@ -1,7 +1,12 @@
 //! Actions and their keys.
 
+use std::path::PathBuf;
+
 use gpui::{Action, App, KeyBinding, actions};
-use plainleaf_app::editing::Snippet;
+use plainleaf_app::{
+    editing::Snippet,
+    settings::{Appearance, Layout},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Motion {
@@ -67,6 +72,47 @@ actions!(
     ]
 );
 
+actions!(
+    plainleaf,
+    [
+        NewTab,
+        NewWindow,
+        OpenFile,
+        OpenFolder,
+        Save,
+        SaveAs,
+        ExportHtml,
+        CloseTab,
+        NextTab,
+        PreviousTab,
+        Find,
+        Replace,
+        FindNext,
+        FindPrevious,
+        /// Switches between the find and replace fields.
+        NextField,
+        ToggleSidebar,
+        ToggleOutline,
+        ToggleRemoteImages,
+        LargerText,
+        SmallerText,
+        NormalText,
+        Quit
+    ]
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Action)]
+#[action(namespace = plainleaf, no_json)]
+pub struct SetLayout(pub Layout);
+
+#[derive(Clone, Copy, Debug, PartialEq, Action)]
+#[action(namespace = plainleaf, no_json)]
+pub struct SetAppearance(pub Appearance);
+
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = plainleaf, no_json)]
+pub struct OpenRecent(pub PathBuf);
+
 const EDITOR: Option<&str> = Some("Editor");
 const FIELD: Option<&str> = Some("Field");
 
@@ -94,6 +140,11 @@ pub fn bind(cx: &mut App) {
             cx.bind_keys([redo]);
         }
     }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let replace = key("ctrl-h", Replace, None, cx);
+        cx.bind_keys([replace]);
+    }
     let keys = [
         key("enter", Newline, EDITOR, cx),
         key("shift-enter", Newline, EDITOR, cx),
@@ -114,6 +165,39 @@ pub fn bind(cx: &mut App) {
         key("secondary-shift-8", Format::BulletList, EDITOR, cx),
         key("secondary-shift-9", Format::TaskList, EDITOR, cx),
         key("secondary-shift-.", Format::Quote, EDITOR, cx),
+        key("secondary-n", NewTab, None, cx),
+        key("secondary-t", NewTab, None, cx),
+        key("secondary-shift-n", NewWindow, None, cx),
+        key("secondary-o", OpenFile, None, cx),
+        key("secondary-shift-o", OpenFolder, None, cx),
+        key("secondary-s", Save, None, cx),
+        key("secondary-shift-s", SaveAs, None, cx),
+        key("secondary-shift-e", ExportHtml, None, cx),
+        key("secondary-w", CloseTab, None, cx),
+        key("secondary-q", Quit, None, cx),
+        key("ctrl-tab", NextTab, None, cx),
+        key("ctrl-shift-tab", PreviousTab, None, cx),
+        key("secondary-f", Find, None, cx),
+        key("secondary-alt-f", Replace, None, cx),
+        key("secondary-g", FindNext, None, cx),
+        key("secondary-shift-g", FindPrevious, None, cx),
+        key("f3", FindNext, None, cx),
+        key("shift-f3", FindPrevious, None, cx),
+        key("enter", FindNext, FIELD, cx),
+        key("shift-enter", FindPrevious, FIELD, cx),
+        key("escape", Dismiss, FIELD, cx),
+        key("tab", NextField, FIELD, cx),
+        key("shift-tab", NextField, FIELD, cx),
+        key("secondary-1", SetLayout(Layout::Source), None, cx),
+        key("secondary-2", SetLayout(Layout::Split), None, cx),
+        key("secondary-3", SetLayout(Layout::Preview), None, cx),
+        key("secondary-4", SetLayout(Layout::Visual), None, cx),
+        key("secondary-\\", ToggleSidebar, None, cx),
+        key("secondary-shift-l", ToggleOutline, None, cx),
+        key("secondary-=", LargerText, None, cx),
+        key("secondary-+", LargerText, None, cx),
+        key("secondary--", SmallerText, None, cx),
+        key("secondary-0", NormalText, None, cx),
     ];
     cx.bind_keys(keys);
 }

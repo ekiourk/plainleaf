@@ -411,7 +411,7 @@ impl Line {
 
 /// The character boundary closest to `x`. GPUI's own version never returns the
 /// start of the last character.
-fn closest_index(line: &ShapedLine, x: Pixels) -> usize {
+pub fn closest_index(line: &ShapedLine, x: Pixels) -> usize {
     let glyphs = line.runs.iter().flat_map(|run| &run.glyphs);
     let stops = glyphs.map(|glyph| (glyph.index, glyph.position.x));
     let distance = |stop: &(usize, Pixels)| f32::from(stop.1 - x).abs();

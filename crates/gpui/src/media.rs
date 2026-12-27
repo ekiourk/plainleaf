@@ -61,7 +61,7 @@ impl ImageLocation {
     }
 }
 
-fn percent_decoded(path: &str) -> String {
+pub fn percent_decoded(path: &str) -> String {
     let mut bytes = Vec::with_capacity(path.len());
     let mut rest = path.as_bytes();
     while let [first, tail @ ..] = rest {
@@ -87,6 +87,8 @@ pub struct Media {
     last_diagram: Option<(String, Drawn)>,
     pub palette: Palette,
     pub load_remote_images: bool,
+    /// Counts changes to how things look.
+    pub look: u64,
     /// Set when something asked for wasn't ready.
     pub was_pending: bool,
 }
@@ -121,13 +123,9 @@ impl Media {
             last_diagram: None,
             palette,
             load_remote_images: false,
+            look: 0,
             was_pending: false,
         }
-    }
-
-    /// Whether something is still being prepared.
-    pub fn is_busy(&self) -> bool {
-        self.figures.is_busy() || self.images.is_busy() || self.code.is_busy()
     }
 
     pub fn figure(&mut self, figure: &Figure, scale: f32) -> State<Drawn> {

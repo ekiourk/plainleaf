@@ -8,6 +8,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+directories.workspace = true
 plainleaf-core.workspace = true
 plainleaf-markdown.workspace = true
 plainleaf-render.workspace = true

@@ -1,0 +1,658 @@
+//! Everything around the text: tabs, toolbars, sidebars and the status bar.
+
+use gpui::{
+    Action, AnyElement, App, Context, Div, ElementId, FontWeight, MouseButton, Role, SharedString,
+    Stateful, Toggled, Window, anchored, deferred, div, point, prelude::*, px, svg, uniform_list,
+};
+use plainleaf_app::{
+    editing::Snippet,
+    settings::{Appearance, Layout},
+};
+use plainleaf_core::Palette;
+
+use crate::{
+    block_layout::TEXT_FONT,
+    colors::color,
+    editor::Editor,
+    keys::*,
+    workspace::{FindBar, Workspace},
+};
+
+const TEXT_SIZE: f32 = 13.0;
+const SIDE: f32 = 230.0;
+/// Narrower windows hide the outline.
+const OUTLINE_FROM: f32 = 900.0;
+
+/// The name of the key that `secondary` stands for.
+const SECONDARY: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+
+impl Workspace {
+    pub fn render_window(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let palette = self.store.read(cx).media.read(cx).palette.clone();
+        let settings = self.settings(cx).clone();
+        let is_wide = f32::from(window.viewport_size().width) >= OUTLINE_FROM;
+        let shows_outline = settings.show_outline && is_wide && !self.tab().info.outline.is_empty();
+        let tab = self.tab();
+        let pane =
+            |editor: &gpui::Entity<Editor>| div().flex_1().min_w_0().h_full().child(editor.clone());
+        let views = match self.layout {
+            Layout::Split => div()
+                .child(pane(&tab.source))
+                .child(pane(&tab.preview).border_l_1().border_color(color(palette.border))),
+            _ => div().child(pane(self.main_editor())),
+        };
+        div()
+            .id("window")
+            .size_full()
+            .flex()
+            .flex_col()
+            .font_family(TEXT_FONT)
+            .text_size(px(TEXT_SIZE))
+            .text_color(color(palette.text))
+            .bg(color(palette.panel))
+            .child(self.render_top(&palette, cx))
+            .when(self.layout != Layout::Preview, |window| {
+                window.child(self.render_format_bar(&palette))
+            })
+            .children(self.find.as_ref().map(|find| self.render_find(find, &palette, cx)))
+            .children(self.render_notice(&palette, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .when(settings.show_sidebar && self.sidebar.root().is_some(), |body| {
+                        body.child(self.render_folder(&palette, cx))
+                    })
+                    .child(views.flex_1().min_w_0().h_full().flex())
+                    .when(shows_outline, |body| body.child(self.render_outline(&palette, cx))),
+            )
+            .child(self.render_status(&palette, cx))
+    }
+
+    fn render_top(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let bar = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .h(px(42.0))
+            .border_b_1()
+            .border_color(color(palette.border));
+        let layouts = [
+            ("Source", Layout::Source, "1"),
+            ("Split", Layout::Split, "2"),
+            ("Preview", Layout::Preview, "3"),
+            ("Visual", Layout::Visual, "4"),
+        ];
+        let switch = layouts.into_iter().map(|(name, layout, key)| {
+            let is_active = self.layout == layout;
+            button(name, format!("{name} ({SECONDARY}+{key})"), palette)
+                .aria_toggled(if is_active { Toggled::True } else { Toggled::False })
+                .when(is_active, |button| {
+                    button.bg(color(palette.background)).font_weight(FontWeight::SEMIBOLD)
+                })
+                .child(name)
+                .on_click(act(SetLayout(layout)))
+        });
+        let open = format!("Open ({SECONDARY}+O)");
+        let save = format!("Save ({SECONDARY}+S)");
+        bar.child(icon_button("sidebar", "Folder", palette).on_click(act(ToggleSidebar)))
+            .child(icon_button("open", open, palette).on_click(act(OpenFile)))
+            .child(icon_button("save", save, palette).on_click(act(Save)))
+            .child(self.render_tabs(palette, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .p(px(2.0))
+                    .rounded_lg()
+                    .bg(color(palette.surface))
+                    .children(switch),
+            )
+            .child(icon_button("outline", "Outline", palette).on_click(act(ToggleOutline)))
+            .child(self.render_menu(palette, cx))
+    }
+
+    fn render_tabs(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let tabs = self.tabs.iter().enumerate().map(|(index, tab)| {
+            let session = tab.session.read(cx);
+            let title = SharedString::from(session.title());
+            let is_dirty = session.is_dirty();
+            let is_active = index == self.active;
+            let label = if is_dirty { format!("{title}, unsaved") } else { title.to_string() };
+            div()
+                .id(("tab", index))
+                .role(Role::Tab)
+                .aria_label(label)
+                .aria_selected(is_active)
+                .group("tab")
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1()
+                .h(px(28.0))
+                .max_w(px(200.0))
+                .pl_3()
+                .pr_1()
+                .rounded_md()
+                .cursor_pointer()
+                .text_color(color(if is_active { palette.text } else { palette.muted }))
+                .when(is_active, |tab| tab.bg(color(palette.background)))
+                .child(div().truncate().child(title))
+                .when(is_dirty, |tab| {
+                    tab.child(div().size(px(6.0)).rounded_full().bg(color(palette.accent)))
+                })
+                .child(
+                    icon_button("close", "Close tab", palette)
+                        .id(("close", index))
+                        .size(px(20.0))
+                        .on_click(cx.listener(move |workspace, _, window, cx| {
+                            cx.stop_propagation();
+                            workspace.close_tab(index, window, cx);
+                        })),
+                )
+                .on_click(cx.listener(move |workspace, _, window, cx| {
+                    workspace.activate(index, window, cx);
+                }))
+        });
+        div()
+            .id("tabs")
+            .role(Role::TabList)
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap_1()
+            .px_1()
+            .overflow_x_scroll()
+            .children(tabs)
+            .child(icon_button("plus", "New document", palette).on_click(act(NewTab)))
+    }
+
+    fn render_menu(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let settings = self.settings(cx);
+        let tick = |is_on: bool, name: &str| {
+            if is_on { format!("✓ {name}") } else { name.to_owned() }
+        };
+        let appearance = |name, value| {
+            (tick(settings.appearance == value, name), "", Some(SetAppearance(value).boxed_clone()))
+        };
+        let line = || (String::new(), "", None);
+        let mut items: Vec<(String, &str, Option<Box<dyn Action>>)> = vec![
+            ("New window".into(), "Shift+N", Some(Box::new(NewWindow))),
+            ("Open folder…".into(), "Shift+O", Some(Box::new(OpenFolder))),
+            ("Save as…".into(), "Shift+S", Some(Box::new(SaveAs))),
+            ("Export as HTML…".into(), "Shift+E", Some(Box::new(ExportHtml))),
+            line(),
+            ("Find".into(), "F", Some(Box::new(Find))),
+            ("Find and replace".into(), "Alt+F", Some(Box::new(Replace))),
+            line(),
+            appearance("System theme", Appearance::System),
+            appearance("Light theme", Appearance::Light),
+            appearance("Dark theme", Appearance::Dark),
+            ("Larger text".into(), "+", Some(Box::new(LargerText))),
+            ("Smaller text".into(), "−", Some(Box::new(SmallerText))),
+            (
+                tick(settings.load_remote_images, "Load images from the web"),
+                "",
+                Some(Box::new(ToggleRemoteImages)),
+            ),
+        ];
+        if !settings.recent_files.is_empty() {
+            items.push(line());
+        }
+        for path in &settings.recent_files {
+            let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+            items.push((name.into_owned(), "", Some(Box::new(OpenRecent(path.clone())))));
+        }
+        let rows = items.into_iter().enumerate().map(|(index, (name, key, action))| {
+            let Some(action) = action else {
+                let line = div().h(px(1.0)).my_1().bg(color(palette.border));
+                return line.into_any_element();
+            };
+            div()
+                .id(("menu-item", index))
+                .role(Role::MenuItem)
+                .aria_label(name.clone())
+                .flex()
+                .justify_between()
+                .gap_4()
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|row| row.bg(color(palette.selection)))
+                .child(div().truncate().child(name))
+                .when(!key.is_empty(), |row| {
+                    let key = format!("{SECONDARY}+{key}");
+                    row.child(div().flex_none().text_color(color(palette.muted)).child(key))
+                })
+                .on_click(cx.listener(move |workspace, _, window, cx| {
+                    workspace.shows_menu = false;
+                    window.dispatch_action(action.boxed_clone(), cx);
+                    cx.notify();
+                }))
+                .into_any_element()
+        });
+        let list = div()
+            .id("menu")
+            .role(Role::Menu)
+            .occlude()
+            .w(px(270.0))
+            .p_1()
+            .rounded_lg()
+            .border_1()
+            .border_color(color(palette.border))
+            .bg(color(palette.panel))
+            .shadow_lg()
+            .children(rows)
+            .on_mouse_down_out(cx.listener(|workspace, _, _, cx| {
+                workspace.shows_menu = false;
+                cx.notify();
+            }));
+        div()
+            .child(icon_button("more", "More", palette).on_click(cx.listener(
+                |workspace, _, _, cx| {
+                    workspace.shows_menu = !workspace.shows_menu;
+                    cx.notify();
+                },
+            )))
+            .when(self.shows_menu, |more| {
+                let popup = anchored()
+                    .snap_to_window_with_margin(px(8.0))
+                    .offset(point(px(0.0), px(4.0)))
+                    .child(list);
+                more.child(deferred(popup))
+            })
+    }
+
+    fn render_format_bar(&self, palette: &Palette) -> impl IntoElement + use<> {
+        let editor = self.main_editor().clone();
+        let run = move |format: Format| {
+            let editor = editor.clone();
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                editor.update(cx, |editor, cx| {
+                    editor.focus.clone().focus(window, cx);
+                    editor.format(format, window, cx);
+                });
+            }
+        };
+        let text = |label: &'static str, name: &'static str, key: &str, format| {
+            let hint = if key.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{name} ({SECONDARY}+{key})")
+            };
+            button(name, hint, palette)
+                .min_w(px(28.0))
+                .justify_center()
+                .child(label)
+                .on_click(run(format))
+        };
+        let icon = |file, name: &'static str, format| {
+            icon_button(file, name, palette).on_click(run(format))
+        };
+        let gap = || div().w(px(1.0)).h(px(16.0)).mx_1().bg(color(palette.border));
+        div()
+            .id("format")
+            .role(Role::Toolbar)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(2.0))
+            .px_2()
+            .h(px(36.0))
+            .border_b_1()
+            .border_color(color(palette.border))
+            .child(text("H1", "Heading 1", "Alt+1", Format::Heading(1)))
+            .child(text("H2", "Heading 2", "Alt+2", Format::Heading(2)))
+            .child(text("H3", "Heading 3", "Alt+3", Format::Heading(3)))
+            .child(gap())
+            .child(text("B", "Bold", "B", Format::Bold).font_weight(FontWeight::SEMIBOLD))
+            .child(text("I", "Italic", "I", Format::Italic).italic())
+            .child(text("S", "Strikethrough", "Shift+X", Format::Strike).line_through())
+            .child(text("H", "Highlight", "Shift+H", Format::Highlight).child(
+                div().absolute().bottom(px(4.0)).w(px(12.0)).h(px(2.0)).bg(color(palette.warning)),
+            ))
+            .child(icon("code", "Inline code", Format::Code))
+            .child(icon("link", "Link", Format::Link))
+            .child(gap())
+            .child(icon("bullets", "Bullet list", Format::BulletList))
+            .child(text("1.", "Numbered list", "Shift+7", Format::NumberedList))
+            .child(icon("tasks", "Task list", Format::TaskList))
+            .child(icon("quote", "Quote", Format::Quote))
+            .child(gap())
+            .child(text("{ }", "Code block", "", Format::Insert(Snippet::Code)))
+            .child(icon("table", "Table", Format::Insert(Snippet::Table { columns: 3, rows: 2 })))
+            .child(icon("diagram", "Diagram", Format::Insert(Snippet::Mermaid)))
+            .child(text("∑", "Math", "", Format::Insert(Snippet::Math)))
+    }
+
+    fn render_find(
+        &self,
+        find: &FindBar,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let selection = self.tab().session.read(cx).buffer.document().selection().range();
+        let current = find.matches.iter().position(|found| *found == selection);
+        let count = match (&find.error, current) {
+            (Some(error), _) => error.clone(),
+            (None, Some(current)) => format!("{} of {}", current + 1, find.matches.len()),
+            (None, None) => format!("{} found", find.matches.len()),
+        };
+        let toggle = |label: &'static str, name: &'static str, is_on: bool| {
+            button(name, name, palette)
+                .aria_toggled(if is_on { Toggled::True } else { Toggled::False })
+                .when(is_on, |button| button.bg(color(palette.selection)))
+                .child(label)
+        };
+        let case = toggle("Aa", "Match case", find.case_sensitive).on_click(cx.listener(
+            |workspace, _, window, cx| {
+                workspace.change_find(|f| f.case_sensitive = !f.case_sensitive, window, cx);
+            },
+        ));
+        let regex = toggle(".*", "Regular expression", find.regex).on_click(cx.listener(
+            |workspace, _, window, cx| {
+                workspace.change_find(|find| find.regex = !find.regex, window, cx);
+            },
+        ));
+        div()
+            .id("find")
+            .role(Role::Search)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .border_b_1()
+            .border_color(color(palette.border))
+            .child(find.query.clone())
+            .child(case)
+            .child(regex)
+            .child(icon_button("up", "Previous match", palette).on_click(act(FindPrevious)))
+            .child(icon_button("down", "Next match", palette).on_click(act(FindNext)))
+            .child(div().min_w(px(70.0)).text_color(color(palette.muted)).child(count))
+            .when(find.replaces, |bar| {
+                bar.child(find.replacement.clone())
+                    .child(
+                        button("replace-one", "Replace this match", palette)
+                            .child("Replace")
+                            .on_click(cx.listener(|workspace, _, window, cx| {
+                                workspace.replace_one(window, cx);
+                            })),
+                    )
+                    .child(
+                        button("replace-all", "Replace all matches", palette)
+                            .child("All")
+                            .on_click(cx.listener(|workspace, _, window, cx| {
+                                workspace.replace_all(window, cx);
+                            })),
+                    )
+            })
+            .child(div().flex_1())
+            .child(icon_button("close", "Close", palette).on_click(act(Dismiss)))
+    }
+
+    fn render_notice(
+        &self,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let notice = self.notice.clone()?;
+        Some(
+            div()
+                .id("notice")
+                .role(Role::Status)
+                .aria_label(notice.clone())
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_between()
+                .px_3()
+                .py_1()
+                .bg(color(palette.surface))
+                .border_b_1()
+                .border_color(color(palette.border))
+                .child(div().min_w_0().child(notice))
+                .child(icon_button("close", "Hide message", palette).on_click(cx.listener(
+                    |workspace, _, _, cx| {
+                        workspace.notice = None;
+                        cx.notify();
+                    },
+                ))),
+        )
+    }
+
+    fn render_folder(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let name = self.sidebar.root().and_then(|root| root.file_name());
+        let name = name.map_or_else(|| "Folder".into(), |name| name.to_string_lossy().into_owned());
+        let rows = uniform_list(
+            "files",
+            self.sidebar.rows().len(),
+            cx.processor(|workspace, range: std::ops::Range<usize>, _, cx| {
+                range.map(|index| workspace.render_file(index, cx)).collect()
+            }),
+        );
+        side_panel("folder", Role::Navigation, palette)
+            .border_r_1()
+            .child(panel_title(name, palette))
+            .child(rows.flex_1().min_h_0())
+    }
+
+    fn render_file(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let palette = self.store.read(cx).media.read(cx).palette.clone();
+        // The folder may have shrunk since the list was laid out.
+        let Some(row) = self.sidebar.rows().get(index).cloned() else {
+            return div().into_any_element();
+        };
+        let is_open = self.tab().session.read(cx).path() == Some(row.path.as_path());
+        let file = match (row.is_folder, row.is_open) {
+            (true, true) => "down",
+            (true, false) => "right",
+            _ => "file",
+        };
+        let (path, is_folder) = (row.path, row.is_folder);
+        div()
+            .id(("file", index))
+            .role(Role::TreeItem)
+            .aria_label(row.name.clone())
+            .aria_level(row.depth + 1)
+            .aria_selected(is_open)
+            .flex()
+            .items_center()
+            .gap_1()
+            .h(px(26.0))
+            .pl(px(8.0 + 14.0 * row.depth as f32))
+            .pr_2()
+            .rounded_md()
+            .cursor_pointer()
+            .when(is_open, |item| item.bg(color(palette.selection)))
+            .hover(|item| item.bg(color(palette.surface)))
+            .child(icon(file, &palette))
+            .child(div().truncate().child(row.name))
+            .on_click(cx.listener(move |workspace, _, window, cx| {
+                if is_folder {
+                    workspace.sidebar.toggle(&path);
+                    cx.notify();
+                } else {
+                    workspace.open_paths(std::slice::from_ref(&path), window, cx);
+                }
+            }))
+            .into_any_element()
+    }
+
+    fn render_outline(
+        &self,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let rows = uniform_list(
+            "headings",
+            self.tab().info.outline.len(),
+            cx.processor(|workspace, range: std::ops::Range<usize>, _, cx| {
+                range.map(|index| workspace.render_heading(index, cx)).collect()
+            }),
+        );
+        side_panel("outline", Role::Navigation, palette)
+            .border_l_1()
+            .child(panel_title("Outline".into(), palette))
+            .child(rows.flex_1().min_h_0())
+    }
+
+    fn render_heading(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let palette = self.store.read(cx).media.read(cx).palette.clone();
+        let outline = &self.tab().info.outline;
+        let Some(heading) = outline.get(index).cloned() else { return div().into_any_element() };
+        let top = outline.iter().map(|heading| heading.level).min().unwrap_or(1);
+        let depth = heading.level - top;
+        div()
+            .id(("heading", index))
+            .role(Role::Link)
+            .aria_label(heading.title.clone())
+            .flex()
+            .items_center()
+            .h(px(26.0))
+            .pl(px(8.0 + 12.0 * f32::from(depth)))
+            .pr_2()
+            .rounded_md()
+            .cursor_pointer()
+            .text_color(color(if depth == 0 { palette.text } else { palette.muted }))
+            .hover(|item| item.bg(color(palette.surface)))
+            .child(div().truncate().child(heading.title))
+            .on_click(cx.listener(move |workspace, _, _, cx| workspace.go_to(heading.offset, cx)))
+            .into_any_element()
+    }
+
+    fn render_status(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let session = self.tab().session.read(cx);
+        let document = session.buffer.document();
+        let head = document.selection().head;
+        let line = document.text().line_at(head);
+        let start = document.text().line_start(line);
+        let column = document.text().slice(start..head).chars().count();
+        let state = match (session.path(), session.is_dirty()) {
+            (_, true) => "Unsaved changes",
+            (Some(_), false) => "Saved",
+            (None, false) => "",
+        };
+        let statistics = &self.tab().info.statistics;
+        let words = match statistics.words {
+            1 => "1 word".to_owned(),
+            count => format!("{count} words"),
+        };
+        div()
+            .id("status")
+            .role(Role::Status)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_4()
+            .px_3()
+            .h(px(26.0))
+            .border_t_1()
+            .border_color(color(palette.border))
+            .text_size(px(12.0))
+            .text_color(color(palette.muted))
+            .child(state)
+            .child(div().flex_1())
+            .child(words)
+            .child(format!("{} min read", statistics.minutes))
+            .child(format!("Line {}, column {}", line + 1, column + 1))
+    }
+}
+
+/// Runs an action where the keyboard focus is.
+fn act(action: impl Action) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+    move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx)
+}
+
+fn icon(name: &str, palette: &Palette) -> impl IntoElement + use<> {
+    svg()
+        .path(format!("icons/{name}.svg"))
+        .flex_none()
+        .size(px(16.0))
+        .text_color(color(palette.muted))
+}
+
+fn button(
+    id: impl Into<ElementId>,
+    hint: impl Into<SharedString>,
+    palette: &Palette,
+) -> Stateful<Div> {
+    let hint = hint.into();
+    let (tone, shown, tip) = (color(palette.surface), hint.clone(), palette.clone());
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(hint)
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(26.0))
+        .px_2()
+        .rounded_md()
+        .cursor_pointer()
+        .hover(move |button| button.bg(tone))
+        // The text keeps the focus.
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .tooltip(move |_, cx| cx.new(|_| Tip { text: shown.clone(), palette: tip.clone() }).into())
+}
+
+fn icon_button(
+    file: &'static str,
+    hint: impl Into<SharedString>,
+    palette: &Palette,
+) -> Stateful<Div> {
+    button(file, hint, palette).px(px(5.0)).child(icon(file, palette))
+}
+
+fn side_panel(id: &'static str, role: Role, palette: &Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(role)
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(px(SIDE))
+        .h_full()
+        .px_2()
+        .border_color(color(palette.border))
+}
+
+fn panel_title(title: String, palette: &Palette) -> impl IntoElement + use<> {
+    div()
+        .flex_none()
+        .px_2()
+        .pt_3()
+        .pb_1()
+        .truncate()
+        .text_size(px(12.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color(palette.muted))
+        .child(title)
+}
+
+struct Tip {
+    text: SharedString,
+    palette: Palette,
+}
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(color(self.palette.border))
+            .bg(color(self.palette.panel))
+            .text_color(color(self.palette.text))
+            .text_size(px(12.0))
+            .font_family(TEXT_FONT)
+            .child(self.text.clone())
+    }
+}

@@ -6,7 +6,7 @@ use gpui::{
     App, Bounds, ClipboardItem, Context, Element, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hitbox,
     HitboxBehavior, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Role, ScrollWheelEvent, Subscription, Task, UTF16Selection,
+    MouseUpEvent, Pixels, Point, Role, ScrollEvent, Subscription, Task, UTF16Selection,
     Window, anchored, deferred, div, fill, point, prelude::*, px, quad, relative, size,
 };
 use plainleaf_app::{
@@ -70,6 +70,7 @@ struct LayoutKey {
     first_line: usize,
     width: f32,
     text_size: f32,
+    look: u64,
 }
 
 struct Cached {
@@ -190,16 +191,12 @@ impl Editor {
         }
     }
 
-    pub fn view(&self) -> ViewKind {
-        self.view
-    }
-
     pub fn set_text_size(&mut self, text_size: f32, cx: &mut Context<Self>) {
         self.text_size = text_size;
         cx.notify();
     }
 
-    /// Forgets all layouts, after the theme or the document's folder changed.
+    /// Forgets all layouts, after the document's folder changed.
     pub fn restyle(&mut self, cx: &mut Context<Self>) {
         self.layouts.clear();
         cx.notify();
@@ -388,6 +385,7 @@ impl Editor {
             first_line,
             width: self.column().1,
             text_size: self.text_size,
+            look: self.media.read(cx).look,
         };
         if let Some(cached) = self.layouts.get(&id).filter(|cached| cached.key == key) {
             return cached.layout.clone();
@@ -1033,7 +1031,7 @@ impl Editor {
             .map(|link| link.to_string())
     }
 
-    fn scroll(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         let delta = event.delta.pixel_delta(px(self.text_size * 1.6));
         self.anchor.offset -= f32::from(delta.y);
         self.leads = true;
@@ -1453,7 +1451,7 @@ impl EditorElement {
             }
         });
         let (editor, area) = (self.editor.clone(), hitbox.clone());
-        window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if phase.bubble() && area.should_handle_scroll(window) {
                 editor.update(cx, |editor, cx| editor.scroll(event, cx));
             }

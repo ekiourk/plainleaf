@@ -286,7 +286,7 @@ fn scrolling_stops_at_both_ends(cx: &mut TestAppContext) {
     let (editor, cx) = visual(cx, &long_document());
     let start = editor.read_with(cx, |editor, _| editor.position());
     let scroll = |lines: f32, cx: &mut VisualTestContext| {
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: point(px(300.0), px(300.0)),
             delta: ScrollDelta::Lines(point(0.0, lines)),
             ..Default::default()
