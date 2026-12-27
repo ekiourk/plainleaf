@@ -8,12 +8,17 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-plainleaf-core.workspace = true
-anyhow.workspace = true
+ammonia.workspace = true
 comrak.workspace = true
 mermaid-rs-renderer.workspace = true
+plainleaf-core.workspace = true
+plainleaf-markdown.workspace = true
 ratex-layout.workspace = true
 ratex-parser.workspace = true
 ratex-svg.workspace = true
+ratex-types.workspace = true
 syntect.workspace = true
 two-face.workspace = true
+
+[dev-dependencies]
+plainleaf-app.workspace = true

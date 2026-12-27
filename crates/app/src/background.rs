@@ -33,6 +33,8 @@ pub type Notify = Arc<dyn Fn() + Send + Sync>;
 
 type Work<K, V> = Arc<dyn Fn(&K) -> Result<V, String> + Send + Sync>;
 
+type Channel<T> = (Sender<T>, Receiver<T>);
+
 /// Computes a value per key. A thread can't be stopped safely, so a job that
 /// takes too long is abandoned and reported as failed.
 pub struct Background<K, V> {
@@ -43,7 +45,7 @@ pub struct Background<K, V> {
     entries: HashMap<K, (u64, Entry<V>)>,
     waiting: Vec<K>,
     clock: u64,
-    results: (Sender<(K, State<V>)>, Receiver<(K, State<V>)>),
+    results: Channel<(K, State<V>)>,
 }
 
 impl<K, V> Background<K, V>

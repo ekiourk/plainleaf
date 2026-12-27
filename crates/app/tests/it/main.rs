@@ -1,3 +1,5 @@
+#![allow(clippy::single_range_in_vec_init, reason = "matches are lists of ranges")]
+
 mod background;
 mod buffer;
 mod editing;
