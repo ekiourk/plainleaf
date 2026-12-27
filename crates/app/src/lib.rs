@@ -1,3 +1,9 @@
 //! Application behaviour without any UI.
 
 pub mod editing;
+pub mod files;
+pub mod find;
+pub mod recovery;
+pub mod settings;
+pub mod statistics;
+pub mod theme;

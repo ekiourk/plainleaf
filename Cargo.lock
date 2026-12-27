@@ -3986,6 +3986,11 @@ dependencies = [
  "plainleaf-core",
  "plainleaf-markdown",
  "proptest",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "unicode-segmentation",
  "unicode-width",
 ]
 

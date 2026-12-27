@@ -6,7 +6,9 @@ pub mod contract;
 mod display;
 mod document;
 mod edit;
+mod palette;
 mod parser;
+mod parts;
 mod patch;
 mod projection;
 mod text;
@@ -17,6 +19,8 @@ pub use display::{
 };
 pub use document::{Document, EditKind};
 pub use edit::{Edit, Selection, Transaction};
+pub use palette::{Color, Palette};
 pub use parser::Parser;
+pub use parts::{Exporter, Figure, FigureRenderer, Highlighter, Svg, Token};
 pub use projection::{Projection, Reveal, Run, RunKind};
 pub use text::Text;
