@@ -22,7 +22,8 @@ use std::{path::PathBuf, sync::mpsc::Receiver, thread};
 
 use futures::{StreamExt, channel::mpsc};
 use gpui::{
-    App, AppContext, Bounds, Entity, TitlebarOptions, WindowBounds, WindowOptions, px, size,
+    App, AppContext, Bounds, Entity, Pixels, Size, TitlebarOptions, WindowBounds, WindowOptions,
+    px, size,
 };
 use plainleaf_app::{parts::Parts, session::Session};
 
@@ -95,14 +96,19 @@ pub(crate) fn open_window(paths: Vec<PathBuf>, cx: &mut App) {
     open_window_with(paths, vec![], cx);
 }
 
+/// The size of a new window. A small screen keeps room for the frame that the
+/// system adds around it.
+fn first_size(screen: Option<Size<Pixels>>) -> Size<Pixels> {
+    let usual = size(px(1100.0), px(760.0));
+    let frame = size(px(80.0), px(80.0));
+    screen.map_or(usual, |screen| usual.min(&(screen - frame)))
+}
+
 /// Opens a window that also shows work restored from the last run.
 fn open_window_with(paths: Vec<PathBuf>, restored: Vec<Entity<Session>>, cx: &mut App) {
+    let screen = cx.primary_display().map(|display| display.visible_bounds().size);
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(1100.0), px(760.0)),
-            cx,
-        ))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, first_size(screen), cx))),
         window_min_size: Some(size(px(600.0), px(320.0))),
         titlebar: Some(TitlebarOptions { title: Some("PlainLeaf".into()), ..Default::default() }),
         app_id: Some("plainleaf".into()),
@@ -142,5 +148,23 @@ fn receive(paths: Vec<PathBuf>, cx: &mut App) {
     });
     if let Err(error) = shown {
         eprintln!("plainleaf: could not show the window: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_window_leaves_room_for_its_frame_on_a_small_screen() {
+        // 1024 x 768 without the Windows taskbar.
+        let small = size(px(1024.0), px(720.0));
+        assert_eq!(first_size(Some(small)), size(px(944.0), px(640.0)));
+    }
+
+    #[test]
+    fn a_new_window_has_its_usual_size_on_a_large_screen() {
+        let large = size(px(2560.0), px(1440.0));
+        assert_eq!(first_size(Some(large)), size(px(1100.0), px(760.0)));
     }
 }
