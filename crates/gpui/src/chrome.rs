@@ -251,13 +251,17 @@ impl Workspace {
                 workspace.shows_menu = false;
                 cx.notify();
             }));
+        let more = if self.shows_menu {
+            // The hint would cover the menu.
+            div().id("more").p(px(5.0)).cursor_pointer().child(icon("more", palette))
+        } else {
+            icon_button("more", "More", palette)
+        };
         div()
-            .child(icon_button("more", "More", palette).on_click(cx.listener(
-                |workspace, _, _, cx| {
-                    workspace.shows_menu = !workspace.shows_menu;
-                    cx.notify();
-                },
-            )))
+            .child(more.on_click(cx.listener(|workspace, _, _, cx| {
+                workspace.shows_menu = !workspace.shows_menu;
+                cx.notify();
+            })))
             .when(self.shows_menu, |more| {
                 let popup = anchored()
                     .snap_to_window_with_margin(px(8.0))

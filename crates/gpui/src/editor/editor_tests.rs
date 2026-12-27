@@ -327,3 +327,10 @@ fn two_views_share_the_text(cx: &mut TestAppContext) {
     cx.simulate_input("b");
     assert_eq!(shown(&other, cx), "ab¦");
 }
+
+#[gpui::test]
+fn screen_readers_get_the_text_without_markdown_syntax(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "one\n\ntwo **bo¦ld**\n\nthree");
+    let text = editor.read_with(cx, |editor, cx| editor.text_at_caret(cx));
+    assert_eq!(text, "two bold");
+}

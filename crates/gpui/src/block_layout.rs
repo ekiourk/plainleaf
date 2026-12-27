@@ -3,8 +3,8 @@
 use std::ops::Range;
 
 use gpui::{
-    Bounds, Font, FontStyle, FontWeight, Hsla, Pixels, Point, ShapedLine, SharedString, Size,
-    StrikethroughStyle, TextRun, UnderlineStyle, Window, font, point, px, size,
+    Bounds, Font, FontFeatures, FontStyle, FontWeight, Hsla, Pixels, Point, ShapedLine,
+    SharedString, Size, StrikethroughStyle, TextRun, UnderlineStyle, Window, font, point, px, size,
 };
 use plainleaf_app::background::State;
 use plainleaf_core::{
@@ -906,7 +906,11 @@ impl Builder<'_> {
     }
 
     fn label(&self, text: &str, look: Look) -> ShapedLine {
-        let run = self.text_run(text.len(), &Style::default(), false, look, None);
+        let run = TextRun {
+            color: color(look.color),
+            strikethrough: None,
+            ..self.text_run(text.len(), &Style::default(), false, look, None)
+        };
         let text = SharedString::from(text.replace(['\n', '\r'], " "));
         self.window.text_system().shape_line(text, px(look.size), &[run], None)
     }
@@ -951,6 +955,12 @@ impl Builder<'_> {
                     FontWeight::NORMAL
                 },
                 style: if style.italic { FontStyle::Italic } else { FontStyle::Normal },
+                features: if is_code {
+                    // Every character keeps its own shape and place.
+                    FontFeatures::disable_ligatures()
+                } else {
+                    FontFeatures::default()
+                },
                 ..font(if is_code { CODE_FONT } else { TEXT_FONT })
             },
             color: color(tone),

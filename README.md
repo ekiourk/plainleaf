@@ -1,0 +1,83 @@
+# PlainLeaf
+
+A fast, native Markdown editor for Linux, macOS and Windows, written in Rust.
+
+- **Four layouts**: Source, Split, Preview and Visual. Visual edits formatted
+  text directly and shows Markdown syntax only around the caret.
+- **Your text stays yours**: saving changes only what you edited.
+- **Rich blocks**: tables, task lists, callouts, footnotes, highlighted code,
+  Mermaid diagrams and LaTeX math, all drawn without a browser.
+- **Unsaved work is safe**: a recovery copy is written every second and
+  restored after a crash.
+- **Private**: images from the web load only if you allow it.
+
+PlainLeaf is young. It is developed and tested on Linux; macOS and Windows
+builds are not tested by hand yet.
+
+## Build
+
+Install [Rust](https://rustup.rs), then:
+
+```sh
+cargo run --release -p plainleaf -- notes.md
+```
+
+Linux also needs these packages (Debian and Ubuntu names):
+
+```sh
+sudo apt install build-essential clang cmake libwayland-dev libxkbcommon-x11-dev \
+  libfontconfig-dev libfreetype-dev libvulkan-dev libx11-xcb-dev libssl-dev
+```
+
+## Shortcuts
+
+Use Command instead of Ctrl on macOS.
+
+| Keys | Action |
+| --- | --- |
+| Ctrl+1, 2, 3, 4 | Source, Split, Preview, Visual |
+| Ctrl+N, O, S, W | New, open, save, close tab |
+| Ctrl+F, Ctrl+Alt+F | Find, replace |
+| Ctrl+B, I, E, K | Bold, italic, code, link |
+| Ctrl+Alt+1, 2, 3 | Headings |
+| `/` on an empty line | Insert a block |
+
+## How it is built
+
+| Crate | Contents |
+| --- | --- |
+| `plainleaf-core` | Text, undo, display blocks, and the traits for replaceable parts |
+| `plainleaf-markdown` | Markdown parser, using comrak |
+| `plainleaf-render` | Code colors, diagrams, math and HTML export |
+| `plainleaf-app` | Editing commands, files, recovery, search, settings |
+| `plainleaf-gpui` | The window, using GPUI |
+| `plainleaf` | The program. Chooses the parts |
+
+To swap a part, implement its trait and change one line in
+`crates/plainleaf/src/main.rs`:
+
+| Trait | Job |
+| --- | --- |
+| `Parser` | Turns text into display blocks. May parse incrementally |
+| `Highlighter` | Finds tokens in code |
+| `FigureRenderer` | Draws diagrams and math as SVG |
+| `Exporter` | Writes a document as HTML |
+
+`plainleaf-core` has a `contract` feature with checks that every `Parser` must
+pass. No crate but `plainleaf-gpui` knows about GPUI, so another interface can
+use the rest unchanged.
+
+## Test
+
+```sh
+cargo test --workspace
+```
+
+## License
+
+[MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), as you prefer. The bundled
+Inter and JetBrains Mono fonts use the
+[SIL Open Font License](crates/gpui/assets/fonts).
+
+PlainLeaf was inspired by [FullBleed](https://github.com/afomera/fullbleed) and
+shares no code with it.
