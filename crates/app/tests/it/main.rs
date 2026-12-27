@@ -1,3 +1,5 @@
+mod background;
+mod buffer;
 mod editing;
 mod files;
 mod find;

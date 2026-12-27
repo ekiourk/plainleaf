@@ -1,5 +1,7 @@
 //! Application behaviour without any UI.
 
+pub mod background;
+pub mod buffer;
 pub mod editing;
 pub mod files;
 pub mod find;
