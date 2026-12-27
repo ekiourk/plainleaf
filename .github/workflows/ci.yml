@@ -62,6 +62,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.name }}
+          cache-on-failure: true
       - run: cargo build --release --locked -p plainleaf
       - name: Launch the app
         timeout-minutes: 5

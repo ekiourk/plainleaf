@@ -56,7 +56,16 @@ def watch(process, screenshot):
         if magenta(screen) >= ENOUGH:
             time.sleep(2)
             return None if process.poll() is None else "The app quit after drawing."
+    explain(process)
     return f"The document didn't appear within {SECONDS} seconds."
+
+
+def explain(process):
+    """Shows where a stuck app waits. Only macOS has a tool for that built in."""
+    if sys.platform == "darwin":
+        for command in (["sample", str(process.pid), "2", "-mayDie"],
+                        ["system_profiler", "SPDisplaysDataType"]):
+            subprocess.run(command, check=False, timeout=60)
 
 
 main()
