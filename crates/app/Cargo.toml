@@ -8,6 +8,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+interprocess.workspace = true
 plainleaf-core.workspace = true
 regex.workspace = true
 serde.workspace = true

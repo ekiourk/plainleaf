@@ -16,6 +16,7 @@ plainleaf-gpui = { path = "crates/gpui" }
 
 anyhow = "1"
 futures = "0.3"
+interprocess = "2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 smallvec = "1"
 unicode-linebreak = "0.1"

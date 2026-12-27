@@ -5,6 +5,8 @@ pub mod buffer;
 pub mod editing;
 pub mod files;
 pub mod find;
+pub mod instance;
+pub mod outline;
 pub mod parts;
 pub mod recovery;
 pub mod session;

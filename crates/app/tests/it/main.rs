@@ -5,6 +5,8 @@ mod buffer;
 mod editing;
 mod files;
 mod find;
+mod instance;
+mod outline;
 mod recovery;
 mod session;
 mod settings;
