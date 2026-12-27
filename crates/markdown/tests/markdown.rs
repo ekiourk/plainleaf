@@ -1,6 +1,6 @@
 use plainleaf_core::{
-    Align, Block, BlockKind, Callout, Container, DisplayDocument, Marker, Object, Parser, Projection, Reveal, Run,
-    RunKind, Text, contract::check_parser,
+    Align, Block, BlockKind, Callout, Container, DisplayDocument, Marker, Object, Parser,
+    Projection, Reveal, Run, RunKind, Text, contract::check_parser,
 };
 use plainleaf_markdown::MarkdownParser;
 use proptest::prelude::*;

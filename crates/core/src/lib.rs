@@ -7,6 +7,7 @@ mod display;
 mod document;
 mod edit;
 mod parser;
+mod patch;
 mod projection;
 mod text;
 

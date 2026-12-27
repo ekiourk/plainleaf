@@ -14,7 +14,12 @@ fn main() -> std::io::Result<()> {
     for _ in 0..3 {
         let start = Instant::now();
         let change = parser.update(&text, &[]);
-        println!("{} KB, {} blocks changed, {:?}", text.len() / 1024, change.blocks.len(), start.elapsed());
+        println!(
+            "{} KB, {} blocks changed, {:?}",
+            text.len() / 1024,
+            change.blocks.len(),
+            start.elapsed()
+        );
     }
     Ok(())
 }
