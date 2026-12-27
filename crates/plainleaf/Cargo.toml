@@ -13,4 +13,3 @@ plainleaf-markdown.workspace = true
 plainleaf-render.workspace = true
 plainleaf-app.workspace = true
 plainleaf-gpui.workspace = true
-anyhow.workspace = true

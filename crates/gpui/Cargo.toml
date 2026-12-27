@@ -8,9 +8,20 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-plainleaf-core.workspace = true
-plainleaf-app.workspace = true
 anyhow.workspace = true
+futures.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
-rfd.workspace = true
+image.workspace = true
+plainleaf-app.workspace = true
+plainleaf-core.workspace = true
+smallvec.workspace = true
+unicode-linebreak.workspace = true
+unicode-segmentation.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+plainleaf-markdown.workspace = true
+plainleaf-render.workspace = true
+tempfile.workspace = true
