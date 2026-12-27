@@ -12,8 +12,15 @@ A fast, native Markdown editor for Linux, macOS and Windows, written in Rust.
   restored after a crash.
 - **Private**: images from the web load only if you allow it.
 
-PlainLeaf is young. It is developed and tested on Linux; macOS and Windows
-builds are not tested by hand yet.
+PlainLeaf is young. It is developed and used on Linux. On macOS and Windows,
+automated tests launch the app, but nobody has tried it by hand yet.
+
+## Download
+
+No version is out yet. Ready-made apps will be on the
+[Releases](https://github.com/ekiourk/plainleaf/releases) page. They aren't
+signed, so macOS and Windows warn before the first start. The Linux app needs
+glibc 2.39 or newer, such as Ubuntu 24.04, Debian 13 or Fedora 40.
 
 ## Build
 
@@ -75,6 +82,12 @@ cargo test --workspace
 ```
 
 To check by eye, open [samples/markdown-features.md](samples/markdown-features.md).
+
+## Release
+
+Set `version` in `Cargo.toml`, run `cargo check`, commit both `Cargo.toml` and
+`Cargo.lock`, then push a tag with the same version,
+such as `v0.1.0`. If all checks pass, GitHub publishes the apps as a pre-release.
 
 ## License
 
