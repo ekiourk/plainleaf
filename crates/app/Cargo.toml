@@ -9,7 +9,8 @@ workspace = true
 
 [dependencies]
 plainleaf-core.workspace = true
-anyhow.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-tempfile.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+plainleaf-markdown.workspace = true
+proptest.workspace = true

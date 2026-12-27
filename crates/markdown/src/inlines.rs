@@ -102,7 +102,7 @@ impl<'w, 'a, R: Fn(Sourcepos) -> Range<usize>> Inlines<'w, 'a, R> {
             let end = at.start + end;
             let kind = match kind {
                 Piece::Same => SpanKind::Text,
-                Piece::Entity(shown) => SpanKind::Replaced(shown.into()),
+                Piece::Entity(shown) => SpanKind::Replaced(shown),
                 Piece::Backslash => SpanKind::Marker(self.spans.at..end + 1),
             };
             self.spans.push(end, kind, style);

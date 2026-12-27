@@ -3983,11 +3983,10 @@ dependencies = [
 name = "plainleaf-app"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "plainleaf-core",
- "serde",
- "serde_json",
- "tempfile",
+ "plainleaf-markdown",
+ "proptest",
+ "unicode-width",
 ]
 
 [[package]]
