@@ -334,3 +334,11 @@ fn screen_readers_get_the_text_without_markdown_syntax(cx: &mut TestAppContext) 
     let text = editor.read_with(cx, |editor, cx| editor.text_at_caret(cx));
     assert_eq!(text, "two bold");
 }
+
+#[gpui::test]
+fn outdated_layouts_are_dropped_while_typing(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "a¦");
+    cx.simulate_input("bcdefghijklmnop");
+    let count = editor.read_with(cx, |editor, _| editor.layouts.len());
+    assert!(count <= 2, "{count} layouts are kept");
+}

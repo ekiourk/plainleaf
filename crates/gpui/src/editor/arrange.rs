@@ -59,7 +59,9 @@ impl Editor {
             text_size: self.text_size,
             look: self.media.read(cx).look,
         };
-        if let Some(cached) = self.layouts.get(&id).filter(|cached| cached.key == key) {
+        let frame = self.frame;
+        if let Some(cached) = self.layouts.get_mut(&id).filter(|cached| cached.key == key) {
+            cached.used = frame;
             return cached.layout.clone();
         }
         let input = BlockInput {
@@ -75,7 +77,7 @@ impl Editor {
         };
         let layout =
             Rc::new(self.media.update(cx, |media, _| BlockLayout::new(&input, media, window)));
-        self.layouts.insert(id, Cached { key, layout: layout.clone() });
+        self.layouts.insert(id, Cached { key, layout: layout.clone(), used: frame });
         layout
     }
 
@@ -106,7 +108,7 @@ impl Editor {
             self.place(count, window, cx);
         }
         self.anchor.id = self.block_id(self.anchor.index, cx);
-        self.trim_layouts(cx);
+        self.trim_layouts();
         self.wait_for_media(cx);
 
         let position = self.position();
@@ -202,13 +204,11 @@ impl Editor {
         self.anchor = Anchor { index, id: None, offset };
     }
 
-    pub(super) fn trim_layouts(&mut self, cx: &App) {
-        if self.layouts.len() <= LAYOUTS {
-            return;
-        }
-        let display = self.document.read(cx).buffer.display();
-        let ids: Vec<_> = self.placed.iter().map(|placed| display.id(placed.index)).collect();
-        self.layouts.retain(|id, _| ids.contains(id));
+    /// Drops layouts that this frame and the one before had no use for.
+    pub(super) fn trim_layouts(&mut self) {
+        let frame = self.frame;
+        self.layouts.retain(|_, cached| cached.used + 1 >= frame);
+        self.frame += 1;
     }
 
     /// Checks again later, since work that runs out of time isn't announced.

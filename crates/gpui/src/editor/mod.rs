@@ -48,7 +48,6 @@ const COLUMN: f32 = 47.0;
 /// How close the caret may get to the top and bottom.
 const MARGIN: f32 = 24.0;
 const SCROLLBAR: f32 = 12.0;
-const LAYOUTS: usize = 400;
 const BLINK: Duration = Duration::from_millis(530);
 /// How often to look for work that ran out of time.
 const POLL: Duration = Duration::from_millis(500);
@@ -88,6 +87,8 @@ struct LayoutKey {
 struct Cached {
     key: LayoutKey,
     layout: Rc<BlockLayout>,
+    /// The last frame that needed it.
+    used: u64,
 }
 
 #[derive(Clone)]
@@ -132,6 +133,7 @@ pub struct Editor {
     leads: bool,
     reported: Position,
     layouts: HashMap<BlockId, Cached>,
+    frame: u64,
     placed: Vec<Placed>,
     bounds: Bounds<Pixels>,
     goal_x: Option<f32>,
@@ -188,6 +190,7 @@ impl Editor {
             leads: false,
             reported: Position::default(),
             layouts: HashMap::new(),
+            frame: 0,
             placed: vec![],
             bounds: Bounds::default(),
             goal_x: None,
