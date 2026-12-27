@@ -558,10 +558,11 @@ impl Workspace {
             let question = format!("“{title}” was changed by another program.");
             let detail = "Overwrite replaces that version with yours. Reload shows that version, \
                           and undo brings yours back.";
-            let answer = ask(cx, &question, detail, &["Overwrite", "Reload", "Cancel"]).await;
+            let answer = ask(cx, &question, detail, &["Reload", "Overwrite", "Cancel"]).await;
             let solve: fn(&mut Session) -> Result<(), FileError> = match answer {
-                Some(0) => Session::overwrite,
-                Some(1) => Session::reload,
+                // Enter picks the first answer, which can be undone.
+                Some(0) => Session::reload,
+                Some(1) => Session::overwrite,
                 _ => return false,
             };
             let result = session.update(cx, |session, cx| {
