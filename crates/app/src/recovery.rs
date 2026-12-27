@@ -3,6 +3,8 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    sync::mpsc::{self, Sender},
+    thread::{self, JoinHandle},
 };
 
 use serde::{Deserialize, Serialize};
@@ -63,4 +65,50 @@ fn create_private_folder(folder: &Path) -> io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder.create(folder)
+}
+
+/// Writes drafts on its own thread, in the order they were given.
+pub struct DraftKeeper {
+    jobs: Sender<(u64, Option<Draft>)>,
+    thread: JoinHandle<()>,
+}
+
+impl DraftKeeper {
+    pub fn new(recovery: Recovery) -> Self {
+        let (jobs, queue) = mpsc::channel::<(u64, Option<Draft>)>();
+        let thread = thread::spawn(move || {
+            for (id, draft) in queue {
+                match draft {
+                    Some(draft) => {
+                        if let Err(error) = recovery.keep(id, &draft) {
+                            eprintln!("plainleaf: could not keep a recovery copy: {error}");
+                        }
+                    }
+                    None => recovery.discard(id),
+                }
+            }
+        });
+        Self { jobs, thread }
+    }
+
+    pub fn keep(&self, id: u64, draft: Draft) {
+        self.send(id, Some(draft));
+    }
+
+    pub fn discard(&self, id: u64) {
+        self.send(id, None);
+    }
+
+    /// Waits until everything is written.
+    pub fn finish(self) {
+        drop(self.jobs);
+        // A panic in the thread was already printed there.
+        let _ = self.thread.join();
+    }
+
+    fn send(&self, id: u64, draft: Option<Draft>) {
+        if self.jobs.send((id, draft)).is_err() {
+            eprintln!("plainleaf: recovery copies have stopped");
+        }
+    }
 }

@@ -6,6 +6,7 @@ pub mod editing;
 pub mod files;
 pub mod find;
 pub mod recovery;
+pub mod session;
 pub mod settings;
 pub mod statistics;
 pub mod theme;

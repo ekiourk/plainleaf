@@ -6,6 +6,7 @@ mod editing;
 mod files;
 mod find;
 mod recovery;
+mod session;
 mod settings;
 mod statistics;
 mod theme;

@@ -404,6 +404,15 @@ proptest! {
     }
 
     #[test]
+    fn the_source_projection_is_the_source(source in PARTS) {
+        let parsed = parse(&source);
+        let shown: Vec<_> = (0..parsed.blocks.len())
+            .map(|at| Projection::source(parsed.block(at), parsed.source(at)).text)
+            .collect();
+        prop_assert_eq!(shown.join("\n"), source.replace("\r\n", "\n"));
+    }
+
+    #[test]
     fn letters_and_digits_are_never_lost(source in "[ab1 *_`~=>#|\n-]{0,40}") {
         let parsed = parse(&source);
         let shown: String = (0..parsed.blocks.len()).map(|at| {

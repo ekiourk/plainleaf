@@ -113,6 +113,26 @@ impl Projection {
         shown
     }
 
+    /// Shows a block as it is written, with its syntax marked.
+    pub fn source(block: &Block, source: &str) -> Self {
+        let mut shown = Self { text: String::new(), runs: vec![], segments: vec![], empty_at: 0 };
+        for span in &block.spans {
+            let text = &source[span.range.clone()];
+            let range = span.range.clone();
+            match &span.kind {
+                SpanKind::End => {}
+                SpanKind::Break { .. } | SpanKind::MarkerBreak(_) => {
+                    shown.push(range, "\n", RunKind::Text, &span.style, SegmentKind::Break);
+                }
+                SpanKind::Text | SpanKind::Space => {
+                    shown.verbatim(range, text, RunKind::Text, &span.style);
+                }
+                _ => shown.written(range, text, &span.style, block.len),
+            }
+        }
+        shown
+    }
+
     /// The shown position for a source offset. Hidden offsets map to the
     /// nearest shown position before them.
     pub fn from_source(&self, offset: usize) -> usize {
@@ -142,6 +162,24 @@ impl Projection {
             SegmentKind::Verbatim => segment.source.start + offset - segment.shown.start,
             _ if offset == segment.shown.end => segment.source.end,
             _ => segment.source.start,
+        }
+    }
+
+    /// Syntax that may span lines, as in a table.
+    fn written(&mut self, range: Range<usize>, text: &str, style: &Style, block_len: usize) {
+        let mut at = range.start;
+        for line in text.split_inclusive('\n') {
+            let content = match line.strip_suffix('\n') {
+                Some(content) => content.strip_suffix('\r').unwrap_or(content).len(),
+                None => line.len(),
+            };
+            self.verbatim(at..at + content, &line[..content], RunKind::Syntax, style);
+            // A table's last line ending closes the block.
+            if content < line.len() && at + line.len() < block_len {
+                let ending = at + content..at + line.len();
+                self.push(ending, "\n", RunKind::Text, style, SegmentKind::Break);
+            }
+            at += line.len();
         }
     }
 

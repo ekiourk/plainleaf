@@ -168,3 +168,26 @@ fn caret_stops_at_the_document_start_even_when_it_is_a_prefix() {
     let doc = DisplayDocument::new(vec![quoted_bold()]);
     assert_eq!(doc.caret_stop(1, false), 2);
 }
+
+#[test]
+fn the_source_projection_shows_everything_but_the_line_ending() {
+    let shown = Projection::source(&quoted_bold(), QUOTED);
+    assert_eq!(shown.text, "> a **b**");
+    assert_eq!(shown.from_source(9), 9);
+    assert_eq!(shown.to_source(4), 4);
+    let syntax = shown.runs.iter().filter(|run| run.kind == plainleaf_core::RunKind::Syntax);
+    assert_eq!(syntax.map(|run| run.range.clone()).collect::<Vec<_>>(), [0..2, 4..6, 7..9]);
+}
+
+#[test]
+fn the_source_projection_keeps_lines_apart() {
+    let spans = vec![
+        span(0..1, SpanKind::Text),
+        span(1..3, SpanKind::Break { hard: false }),
+        span(3..4, SpanKind::Text),
+        span(4..6, SpanKind::End),
+    ];
+    let shown = Projection::source(&block(6, spans), "a\r\nb\r\n");
+    assert_eq!(shown.text, "a\nb");
+    assert_eq!(shown.to_source(2), 3);
+}
