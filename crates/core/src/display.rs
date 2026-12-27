@@ -230,6 +230,8 @@ impl DisplayDocument {
         if !change.replaced.is_empty() || !change.blocks.is_empty() {
             self.apply(change.clone());
         }
+        // Equal blocks are shared with the parser instead of kept twice.
+        self.blocks = blocks;
         change
     }
 

@@ -179,7 +179,7 @@ impl Workspace {
             (tick(settings.appearance == value, name), "", Some(SetAppearance(value).boxed_clone()))
         };
         let line = || (String::new(), "", None);
-        let mut items: Vec<(String, &str, Option<Box<dyn Action>>)> = vec![
+        let mut items: Vec<MenuRow> = vec![
             ("New window".into(), "Shift+N", Some(Box::new(NewWindow))),
             ("Open folder…".into(), "Shift+O", Some(Box::new(OpenFolder))),
             ("Save as…".into(), "Shift+S", Some(Box::new(SaveAs))),
@@ -567,6 +567,9 @@ impl Workspace {
             .child(format!("Line {}, column {}", line + 1, column + 1))
     }
 }
+
+/// A name, a key, and what to do. Without an action it's a line.
+type MenuRow = (String, &'static str, Option<Box<dyn Action>>);
 
 /// Runs an action where the keyboard focus is.
 fn act(action: impl Action) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {

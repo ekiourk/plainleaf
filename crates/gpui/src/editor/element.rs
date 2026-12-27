@@ -144,7 +144,7 @@ impl Element for EditorElement {
         };
         window.set_cursor_style(cursor, hitbox);
 
-        let mask = gpui::ContentMask { bounds, ..Default::default() };
+        let mask = gpui::ContentMask { bounds };
         window.with_content_mask(Some(mask), |window| {
             self.editor.update(cx, |editor, cx| editor.paint(window, cx));
         });

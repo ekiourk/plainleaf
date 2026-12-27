@@ -94,3 +94,16 @@ fn a_crashed_background_parser_does_not_stop_editing() {
     }
     assert!(buffer.document().text().as_str().starts_with(&"a".repeat(50)));
 }
+
+#[test]
+fn the_background_parser_shares_its_blocks_with_the_display() {
+    let (mut buffer, finished) = open(&long_text());
+    for letter in ["a", "b"] {
+        buffer.edit(|document| document.insert(letter, EditKind::Typing));
+        while !buffer.sync() {
+            finished.recv_timeout(SOON).unwrap();
+        }
+    }
+    let far_away = buffer.display().block(9_000);
+    assert!(Arc::strong_count(far_away) > 1);
+}

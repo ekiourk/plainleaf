@@ -270,7 +270,7 @@ impl Editor {
 
     pub fn format(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
         self.change(EditKind::Command, window, cx, |document, view| {
-            Some(formatted(format, document, view)?)
+            formatted(format, document, view)
         });
     }
 

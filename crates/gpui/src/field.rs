@@ -197,7 +197,7 @@ impl Field {
         text.to_utf16(range.start)..text.to_utf16(range.end)
     }
 
-    fn from_utf16(&self, range: Range<usize>) -> Range<usize> {
+    fn to_bytes(&self, range: Range<usize>) -> Range<usize> {
         let text = self.document.text();
         text.from_utf16(range.start)..text.from_utf16(range.end)
     }
@@ -211,7 +211,7 @@ impl EntityInputHandler for Field {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let range = self.from_utf16(range);
+        let range = self.to_bytes(range);
         adjusted.replace(self.to_utf16(range.clone()));
         Some(self.document.text().slice(range).to_owned())
     }
@@ -248,7 +248,7 @@ impl EntityInputHandler for Field {
             return;
         }
         if let Some(range) = range {
-            let range = self.from_utf16(range);
+            let range = self.to_bytes(range);
             self.document.select(Selection::new(range.start, range.end));
         }
         self.insert(text, EditKind::Typing, cx);
@@ -262,7 +262,7 @@ impl EntityInputHandler for Field {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = range.map(|range| self.from_utf16(range));
+        let range = range.map(|range| self.to_bytes(range));
         let inserted = Text::new(text);
         let selected =
             selected.map(|range| inserted.from_utf16(range.start)..inserted.from_utf16(range.end));
@@ -277,7 +277,7 @@ impl EntityInputHandler for Field {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let range = self.from_utf16(range);
+        let range = self.to_bytes(range);
         let x = self.line.as_ref()?.x_for_index(range.start) - self.scroll;
         let origin = self.bounds.origin + point(x, px(0.0));
         Some(Bounds::new(origin, size(px(1.5), px(HEIGHT))))
@@ -306,7 +306,7 @@ impl Render for Field {
                 let focus = painted.read(cx).focus.clone();
                 let input = ElementInputHandler::new(bounds, painted.clone());
                 window.handle_input(&focus, input, cx);
-                let mask = gpui::ContentMask { bounds, ..Default::default() };
+                let mask = gpui::ContentMask { bounds };
                 window.with_content_mask(Some(mask), |window| {
                     painted.update(cx, |field, cx| field.paint(window, cx));
                 });

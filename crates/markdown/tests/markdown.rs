@@ -433,3 +433,11 @@ proptest! {
         check_parser(|| Box::new(MarkdownParser::default()), &start, &steps);
     }
 }
+
+#[test]
+fn unchanged_blocks_are_reported_once_and_kept() {
+    let mut parser = MarkdownParser::default();
+    let first = parser.update(&Text::new("one\n\ntwo"), &[]).blocks;
+    parser.update(&Text::new("one\n\n2"), &[]);
+    assert_eq!(std::sync::Arc::strong_count(&first[0]), 2);
+}

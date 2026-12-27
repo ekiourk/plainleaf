@@ -8,7 +8,7 @@ impl Editor {
         text.to_utf16(range.start)..text.to_utf16(range.end)
     }
 
-    pub(super) fn from_utf16(&self, range: Range<usize>, cx: &App) -> Range<usize> {
+    pub(super) fn to_bytes(&self, range: Range<usize>, cx: &App) -> Range<usize> {
         let text = self.text(cx);
         text.from_utf16(range.start)..text.from_utf16(range.end)
     }
@@ -28,7 +28,7 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<String> {
-        let range = self.from_utf16(range, cx);
+        let range = self.to_bytes(range, cx);
         adjusted.replace(self.to_utf16(range.clone(), cx));
         Some(self.text(cx).slice(range).to_owned())
     }
@@ -68,7 +68,7 @@ impl EntityInputHandler for Editor {
         if self.view == ViewKind::Preview {
             return;
         }
-        let range = range.map(|range| self.from_utf16(range, cx));
+        let range = range.map(|range| self.to_bytes(range, cx));
         let is_composing = self.document.read(cx).buffer.document().composing().is_some();
         if is_composing && range.is_none() {
             self.document.update(cx, |session, cx| {
@@ -98,7 +98,7 @@ impl EntityInputHandler for Editor {
         if self.view == ViewKind::Preview {
             return;
         }
-        let range = range.map(|range| self.from_utf16(range, cx));
+        let range = range.map(|range| self.to_bytes(range, cx));
         let selected = selected.map(|selected| relative_bytes(text, selected));
         self.document.update(cx, |session, cx| {
             session.buffer.edit(|document| document.compose(range, text, selected));
@@ -114,7 +114,7 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let range = self.from_utf16(range, cx);
+        let range = self.to_bytes(range, cx);
         self.caret_bounds(range.start, cx)
     }
 

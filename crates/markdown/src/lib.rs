@@ -19,9 +19,8 @@ pub struct MarkdownParser {
 
 impl Parser for MarkdownParser {
     fn update(&mut self, text: &Text, _edits: &[Edit]) -> Change {
-        let blocks = blocks::parse(text);
-        let change = Change::between(&self.blocks, &blocks);
-        self.blocks = blocks;
+        let change = Change::between(&self.blocks, &blocks::parse(text));
+        self.blocks.splice(change.replaced.clone(), change.blocks.iter().cloned());
         change
     }
 }

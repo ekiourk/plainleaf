@@ -51,7 +51,7 @@ pub struct BlockInput<'a> {
 }
 
 enum Content {
-    Text(ShapedLine),
+    Text(Box<ShapedLine>),
     Picture(Drawn),
 }
 
@@ -1095,7 +1095,7 @@ impl Builder<'_> {
             x: 0.0,
             width: shaped.width.into(),
             raise,
-            content: Content::Text(shaped),
+            content: Content::Text(Box::new(shaped)),
         });
     }
 
@@ -1132,10 +1132,10 @@ impl Builder<'_> {
                     ..drawn
                 })
             }
-            _ => Content::Text(self.label(
+            _ => Content::Text(Box::new(self.label(
                 &fallback,
                 Look { size: look.size * 0.875, color: self.palette.muted, ..look },
-            )),
+            ))),
         }
     }
 }
@@ -1214,11 +1214,11 @@ fn break_lines(text: &str, start: usize, pieces: Vec<Piece>, width: f32, look: L
                     x: 0.0,
                     width: tail.width.into(),
                     raise: piece.raise,
-                    content: Content::Text(tail),
+                    content: Content::Text(Box::new(tail)),
                 };
                 piece.shown.end = range.end;
                 piece.width = head.width.into();
-                piece.content = Content::Text(head);
+                piece.content = Content::Text(Box::new(head));
                 piece.x = left;
                 line_pieces.push(piece);
                 // The rest starts the next line.

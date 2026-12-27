@@ -106,6 +106,8 @@ impl<'a> SpanWriter<'a> {
         let ending = self.end - trailing_ending(self.rest());
         self.fill(ending, None);
         self.plain(self.end, SpanKind::End);
+        // Long documents keep hundreds of thousands of spans.
+        self.spans.shrink_to_fit();
         self.spans
     }
 
