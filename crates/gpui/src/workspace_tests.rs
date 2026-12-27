@@ -1,6 +1,6 @@
 use std::{fs, path::Path, sync::Arc, time::Duration};
 
-use gpui::{Action, TestAppContext, VisualTestContext};
+use gpui::{Action, Decorations, Modifiers, TestAppContext, Tiling, VisualTestContext, point, px};
 use plainleaf_app::parts::Parts;
 use plainleaf_core::Selection;
 use plainleaf_markdown::MarkdownParser;
@@ -447,4 +447,69 @@ fn escape_cancels_a_question_and_enter_accepts_it(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     assert_eq!(files.read("note.md"), "ab");
     assert_eq!(titles(&workspace, cx), ["Untitled"]);
+}
+
+/// Makes the desktop leave the window's frame to the app, as GNOME does.
+fn draw_own_frame(tiling: Tiling, cx: &mut VisualTestContext) {
+    let window = cx.update(|window, _| window.window_handle());
+    cx.simulate_window_decorations_change(window, Decorations::Client { tiling });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_desktop_that_draws_the_frame_gets_no_second_one(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (_, cx) = start(cx, &files, &[]);
+    assert_eq!(cx.debug_bounds("window-close"), None);
+    assert_eq!(cx.debug_bounds("window-content").unwrap().origin, point(px(0.0), px(0.0)));
+}
+
+#[gpui::test]
+fn the_window_draws_its_own_buttons_when_the_desktop_does_not(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (_, cx) = start(cx, &files, &[]);
+    draw_own_frame(Tiling::default(), cx);
+    let left = |name, cx: &mut VisualTestContext| cx.debug_bounds(name).unwrap().left();
+    assert!(left("window-minimize", cx) < left("window-maximize", cx));
+    assert!(left("window-maximize", cx) < left("window-close", cx));
+}
+
+#[gpui::test]
+fn an_own_frame_leaves_room_for_the_resize_edges(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (_, cx) = start(cx, &files, &[]);
+    draw_own_frame(Tiling::default(), cx);
+    assert_eq!(cx.debug_bounds("window-content").unwrap().origin, point(px(10.0), px(10.0)));
+}
+
+#[gpui::test]
+fn a_maximized_window_fills_the_screen(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (_, cx) = start(cx, &files, &[]);
+    draw_own_frame(Tiling::tiled(), cx);
+    let size = cx.update(|window, _| window.viewport_size());
+    assert_eq!(cx.debug_bounds("window-content").unwrap().size, size);
+}
+
+#[gpui::test]
+fn the_close_button_asks_about_unsaved_work(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (_, cx) = start(cx, &files, &[]);
+    draw_own_frame(Tiling::default(), cx);
+    cx.simulate_input("a");
+    let button = cx.debug_bounds("window-close").unwrap().center();
+    cx.simulate_click(button, Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt());
+}
+
+#[gpui::test]
+fn the_close_button_closes_a_saved_window(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (_, cx) = start(cx, &files, &[]);
+    draw_own_frame(Tiling::default(), cx);
+    let button = cx.debug_bounds("window-close").unwrap().center();
+    cx.simulate_click(button, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 0);
 }

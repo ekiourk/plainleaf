@@ -1,8 +1,9 @@
 //! Everything around the text: tabs, toolbars, sidebars and the status bar.
 
 use gpui::{
-    Action, AnyElement, App, Context, Div, ElementId, FontWeight, MouseButton, Role, SharedString,
-    Stateful, Toggled, Window, anchored, deferred, div, point, prelude::*, px, svg, uniform_list,
+    Action, AnyElement, App, Context, Div, ElementId, FontWeight, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Role, SharedString, Stateful, Toggled, Window, WindowButton, anchored,
+    deferred, div, point, prelude::*, px, svg, uniform_list,
 };
 use plainleaf_app::{
     editing::Snippet,
@@ -14,6 +15,7 @@ use crate::{
     block_layout::TEXT_FONT,
     colors::color,
     editor::Editor,
+    frame,
     keys::*,
     workspace::{FindBar, Workspace},
 };
@@ -27,7 +29,7 @@ const OUTLINE_FROM: f32 = 900.0;
 const SECONDARY: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
 
 impl Workspace {
-    pub fn render_window(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub fn render_window(&self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let palette = self.store.read(cx).media.read(cx).palette.clone();
         let settings = self.settings(cx).clone();
         let is_wide = f32::from(window.viewport_size().width) >= OUTLINE_FROM;
@@ -41,16 +43,14 @@ impl Workspace {
                 .child(pane(&tab.preview).border_l_1().border_color(color(palette.border))),
             _ => div().child(pane(self.main_editor())),
         };
-        div()
-            .id("window")
-            .size_full()
+        let content = div()
             .flex()
             .flex_col()
             .font_family(TEXT_FONT)
             .text_size(px(TEXT_SIZE))
             .text_color(color(palette.text))
             .bg(color(palette.panel))
-            .child(self.render_top(&palette, cx))
+            .child(self.render_top(&palette, window, cx))
             .when(self.layout != Layout::Preview, |window| {
                 window.child(self.render_format_bar(&palette))
             })
@@ -67,11 +67,28 @@ impl Workspace {
                     .child(views.flex_1().min_w_0().h_full().flex())
                     .when(shows_outline, |body| body.child(self.render_outline(&palette, cx))),
             )
-            .child(self.render_status(&palette, cx))
+            .child(self.render_status(&palette, cx));
+        frame::around(content, &palette, window)
     }
 
-    fn render_top(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_top(
+        &self,
+        palette: &Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let has_own_frame = frame::own_frame(window).is_some();
+        let (left, right) = frame::buttons(cx.button_layout(), window);
+        let is_maximized = window.is_maximized();
+        let mut controls = |buttons: Vec<WindowButton>| {
+            let buttons = buttons.into_iter();
+            buttons
+                .map(|button| window_button(button, is_maximized, palette, cx))
+                .collect::<Vec<_>>()
+        };
+        let (left, right) = (controls(left), controls(right));
         let bar = div()
+            .id("top")
             .flex()
             .items_center()
             .gap_1()
@@ -97,10 +114,14 @@ impl Workspace {
         });
         let open = format!("Open ({SECONDARY}+O)");
         let save = format!("Save ({SECONDARY}+S)");
-        bar.child(icon_button("sidebar", "Folder", palette).on_click(act(ToggleSidebar)))
+        bar.when(has_own_frame, |bar| self.movable(bar, cx))
+            .children(left)
+            .child(icon_button("sidebar", "Folder", palette).on_click(act(ToggleSidebar)))
             .child(icon_button("open", open, palette).on_click(act(OpenFile)))
             .child(icon_button("save", save, palette).on_click(act(Save)))
             .child(self.render_tabs(palette, cx))
+            // Many tabs still leave a place to grab.
+            .when(has_own_frame, |bar| bar.child(div().flex_none().w(px(24.0))))
             .child(
                 div()
                     .flex()
@@ -112,6 +133,41 @@ impl Workspace {
             )
             .child(icon_button("outline", "Outline", palette).on_click(act(ToggleOutline)))
             .child(self.render_menu(palette, cx))
+            .children(right)
+    }
+
+    /// Makes the empty part of the top bar work like a title bar.
+    fn movable(&self, bar: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        bar.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|workspace, event: &MouseDownEvent, window, _| {
+                // Buttons and tabs prevent the default.
+                if window.default_prevented() {
+                    return;
+                }
+                window.prevent_default();
+                if event.click_count == 2 {
+                    workspace.grabbed_at = None;
+                    window.zoom_window();
+                } else {
+                    workspace.grabbed_at = Some(event.position);
+                }
+            }),
+        )
+        .on_mouse_down(MouseButton::Right, |event, window, cx| {
+            cx.stop_propagation();
+            window.show_window_menu(event.position);
+        })
+        .on_mouse_move(cx.listener(|workspace, event: &MouseMoveEvent, window, _| {
+            if event.pressed_button != Some(MouseButton::Left) {
+                workspace.grabbed_at = None;
+            }
+            // A shaky double click doesn't move the window.
+            if workspace.grabbed_at.is_some_and(|at| (event.position - at).magnitude() > 3.0) {
+                workspace.grabbed_at = None;
+                window.start_window_move();
+            }
+        }))
     }
 
     fn render_tabs(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -152,6 +208,8 @@ impl Workspace {
                             workspace.close_tab(index, window, cx);
                         })),
                 )
+                // Dragging a tab doesn't move the window.
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(cx.listener(move |workspace, _, window, cx| {
                     workspace.activate(index, window, cx);
                 }))
@@ -253,7 +311,12 @@ impl Workspace {
             }));
         let more = if self.shows_menu {
             // The hint would cover the menu.
-            div().id("more").p(px(5.0)).cursor_pointer().child(icon("more", palette))
+            div()
+                .id("more")
+                .p(px(5.0))
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .child(icon("more", palette))
         } else {
             icon_button("more", "More", palette)
         };
@@ -615,6 +678,29 @@ fn icon_button(
     palette: &Palette,
 ) -> Stateful<Div> {
     button(file, hint, palette).px(px(5.0)).child(icon(file, palette))
+}
+
+fn window_button(
+    kind: WindowButton,
+    is_maximized: bool,
+    palette: &Palette,
+    cx: &mut Context<Workspace>,
+) -> Stateful<Div> {
+    let (file, hint) = match kind {
+        WindowButton::Minimize => ("minimize", "Minimize"),
+        WindowButton::Maximize if is_maximized => ("restore", "Restore"),
+        WindowButton::Maximize => ("maximize", "Maximize"),
+        WindowButton::Close => ("close", "Close window"),
+    };
+    button(("window-button", kind as usize), hint, palette)
+        .px(px(5.0))
+        .child(icon(file, palette))
+        .debug_selector(|| format!("window-{}", kind.id()))
+        .on_click(cx.listener(move |workspace, _, window, cx| match kind {
+            WindowButton::Minimize => window.minimize_window(),
+            WindowButton::Maximize => window.zoom_window(),
+            WindowButton::Close => workspace.close_window(window, cx),
+        }))
 }
 
 fn side_panel(id: &'static str, role: Role, palette: &Palette) -> Stateful<Div> {

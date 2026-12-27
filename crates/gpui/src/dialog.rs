@@ -2,13 +2,15 @@
 
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent, PromptButton,
-    PromptHandle, PromptResponse, RenderablePromptHandle, Role, Window, div, prelude::*, px,
+    PromptHandle, PromptResponse, RenderablePromptHandle, Role, Tiling, Window, div, prelude::*,
+    px,
 };
 use plainleaf_core::Palette;
 
 use crate::{
     block_layout::TEXT_FONT,
     colors::{color, faded},
+    frame,
     store::Store,
 };
 
@@ -69,7 +71,7 @@ impl Dialog {
 }
 
 impl Render for Dialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = &self.palette;
         let answers = self.answers.iter().enumerate().map(|(index, answer)| {
             let is_first = index == 0;
@@ -113,7 +115,8 @@ impl Render for Dialog {
             .child(div().text_color(color(palette.muted)).child(self.detail.clone()))
             // The main answer sits in the corner.
             .child(div().mt_2().flex().flex_row_reverse().gap_2().children(answers));
-        div()
+        let tiling = frame::own_frame(window).unwrap_or(Tiling::tiled());
+        let shade = div()
             .size_full()
             .occlude()
             .track_focus(&self.focus)
@@ -125,6 +128,8 @@ impl Render for Dialog {
             .text_size(px(13.0))
             .text_color(color(palette.text))
             .bg(faded(palette.muted, 0.4))
-            .child(dialog)
+            .child(dialog);
+        // The shadow around the window stays clear.
+        frame::margins(div().size_full(), tiling).child(frame::rounded(shade, tiling))
     }
 }

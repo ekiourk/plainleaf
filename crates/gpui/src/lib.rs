@@ -8,6 +8,7 @@ mod colors;
 mod dialog;
 mod editor;
 mod field;
+mod frame;
 mod keys;
 mod media;
 mod menus;
@@ -102,7 +103,7 @@ fn open_window_with(paths: Vec<PathBuf>, restored: Vec<Entity<Session>>, cx: &mu
             size(px(1100.0), px(760.0)),
             cx,
         ))),
-        window_min_size: Some(size(px(480.0), px(320.0))),
+        window_min_size: Some(size(px(600.0), px(320.0))),
         titlebar: Some(TitlebarOptions { title: Some("PlainLeaf".into()), ..Default::default() }),
         app_id: Some("plainleaf".into()),
         ..Default::default()

@@ -9,8 +9,8 @@ use std::{
 
 use gpui::{
     App, AsyncWindowContext, Context, Entity, ExternalPaths, FocusHandle, Focusable, Global,
-    PathPromptOptions, PromptLevel, SharedString, Subscription, Task, WeakEntity, Window,
-    prelude::*,
+    PathPromptOptions, Pixels, Point, PromptLevel, SharedString, Subscription, Task, WeakEntity,
+    Window, prelude::*,
 };
 use plainleaf_app::{
     files::{FileError, is_markdown},
@@ -75,6 +75,8 @@ pub struct Workspace {
     pub find: Option<FindBar>,
     pub notice: Option<SharedString>,
     pub shows_menu: bool,
+    /// Where the mouse went down on the empty part of the top bar.
+    pub grabbed_at: Option<Point<Pixels>>,
     pub focus: FocusHandle,
     title: String,
     _subscriptions: Vec<Subscription>,
@@ -101,7 +103,10 @@ impl Workspace {
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |workspace, _, cx| {
                 workspace.store.update(cx, |store, cx| store.apply_look(cx));
+                // This also reports a change of who draws the window's frame.
+                cx.notify();
             }),
+            cx.observe_button_layout_changed(window, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, |workspace, window, cx| {
                 if window.is_window_active() {
                     workspace.check_files(window, cx);
@@ -117,6 +122,7 @@ impl Workspace {
             find: None,
             notice: None,
             shows_menu: false,
+            grabbed_at: None,
             focus: cx.focus_handle(),
             title: String::new(),
             _subscriptions: subscriptions,
@@ -325,6 +331,13 @@ impl Workspace {
             })
             .is_ok()
         })
+    }
+
+    /// Closes the window, after asking about unsaved work.
+    pub fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.may_close(window, cx) {
+            window.remove_window();
+        }
     }
 
     /// Whether the window can close at once. If not, it asks and closes later.
