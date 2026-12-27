@@ -87,6 +87,8 @@ pub struct Media {
     last_diagram: Option<(String, Drawn)>,
     pub palette: Palette,
     pub load_remote_images: bool,
+    /// Set when something asked for wasn't ready.
+    pub was_pending: bool,
 }
 
 impl Media {
@@ -119,6 +121,7 @@ impl Media {
             last_diagram: None,
             palette,
             load_remote_images: false,
+            was_pending: false,
         }
     }
 
@@ -130,6 +133,7 @@ impl Media {
     pub fn figure(&mut self, figure: &Figure, scale: f32) -> State<Drawn> {
         let key = (figure.clone(), self.palette.clone(), (scale * 100.0) as u32);
         let state = self.figures.get(&key);
+        self.was_pending |= matches!(state, State::Pending);
         let Figure::Diagram { source } = figure else { return state };
         match (&state, &self.last_diagram) {
             (State::Ready(drawn), _) => {
@@ -148,7 +152,12 @@ impl Media {
     /// An image, or `None` if it's remote and those are turned off.
     pub fn image(&mut self, location: &ImageLocation) -> Option<State<Drawn>> {
         let blocked = matches!(location, ImageLocation::Remote(_)) && !self.load_remote_images;
-        (!blocked).then(|| self.images.get(location))
+        if blocked {
+            return None;
+        }
+        let state = self.images.get(location);
+        self.was_pending |= matches!(state, State::Pending);
+        Some(state)
     }
 
     pub fn tokens(&mut self, language: &str, code: &str) -> Tokens {
@@ -160,12 +169,15 @@ impl Media {
                 self.last_code = Some((language.to_owned(), code.to_owned(), tokens.clone()));
                 tokens
             }
-            State::Pending => match &self.last_code {
-                Some((last_language, old, tokens)) if last_language == language => {
-                    Arc::new(carry_over(old, tokens, code))
+            State::Pending => {
+                self.was_pending = true;
+                match &self.last_code {
+                    Some((last_language, old, tokens)) if last_language == language => {
+                        Arc::new(carry_over(old, tokens, code))
+                    }
+                    _ => Tokens::default(),
                 }
-                _ => Tokens::default(),
-            },
+            }
             State::Failed(_) => Tokens::default(),
         }
     }

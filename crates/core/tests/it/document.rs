@@ -194,3 +194,13 @@ proptest! {
         prop_assert_eq!(doc.text().as_str(), end);
     }
 }
+
+#[test]
+fn a_joined_edit_is_undone_with_the_one_before_it() {
+    let mut document = Document::new("/x");
+    document.apply(Transaction::replace(0..2, ""), EditKind::Command);
+    document.apply(Transaction::replace(0..0, "# "), EditKind::Joined);
+    document.undo();
+    assert_eq!(document.text().as_str(), "/x");
+    assert!(!document.can_undo());
+}

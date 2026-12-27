@@ -115,6 +115,7 @@ pub fn toggle_list(document: &Document, marker: &str) -> Transaction {
 pub fn toggle_quote(document: &Document) -> Transaction {
     let text = document.text();
     let remove = selected_lines(document).all(|line| text.line(line).starts_with('>'));
+    let is_one_line = selected_lines(document).count() == 1;
     let edits = selected_lines(document).map(|line| {
         let range = text.line_range(line);
         let source = text.slice(range.clone());
@@ -122,7 +123,7 @@ pub fn toggle_quote(document: &Document) -> Transaction {
             let len = if source.starts_with("> ") { 2 } else { 1 };
             Edit::new(range.start..range.start + len, "")
         } else {
-            let mark = if source.is_empty() { ">" } else { "> " };
+            let mark = if source.is_empty() && !is_one_line { ">" } else { "> " };
             Edit::new(range.start..range.start, mark)
         }
     });

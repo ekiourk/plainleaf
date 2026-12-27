@@ -1,0 +1,329 @@
+use std::{fs, sync::Arc};
+
+use gpui::{Modifiers, ScrollDelta, TestAppContext, VisualTestContext};
+use plainleaf_app::{parts::Parts, theme};
+use plainleaf_core::Selection;
+use plainleaf_markdown::MarkdownParser;
+use plainleaf_render::{Figures, HtmlExporter, SyntectHighlighter};
+
+use super::*;
+use crate::keys;
+
+fn parts() -> Parts {
+    Parts {
+        parser: Arc::new(|| Box::new(MarkdownParser::default())),
+        highlighter: Arc::new(SyntectHighlighter),
+        figures: Arc::new(Figures),
+        exporter: Arc::new(HtmlExporter),
+    }
+}
+
+/// A focused editor. `¦` marks the caret.
+fn open<'a>(
+    cx: &'a mut TestAppContext,
+    marked: &str,
+    view: ViewKind,
+) -> (Entity<Editor>, &'a mut VisualTestContext) {
+    let caret = marked.find('¦').expect("the caret is marked");
+    let text = marked.replacen('¦', "", 1);
+    cx.update(keys::bind);
+    let (editor, cx) = cx.add_window_view(|window, cx| {
+        let parts = parts();
+        let media = cx.new(|cx| {
+            Media::new(parts.clone(), cx.svg_renderer(), theme::light(), Arc::new(|| {}))
+        });
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("note.md");
+        fs::write(&path, &text).unwrap();
+        let mut session = Session::open(1, &path, parts.parser, Arc::new(|| {})).unwrap();
+        session.buffer.edit(|document| document.select(Selection::caret(caret)));
+        let session = cx.new(|_| session);
+        let editor = Editor::new(session, media, view, 16.0, window, cx);
+        editor.focus.focus(window, cx);
+        editor
+    });
+    cx.run_until_parked();
+    (editor, cx)
+}
+
+fn visual<'a>(
+    cx: &'a mut TestAppContext,
+    marked: &str,
+) -> (Entity<Editor>, &'a mut VisualTestContext) {
+    open(cx, marked, ViewKind::Visual)
+}
+
+fn press(keys: &str, cx: &mut VisualTestContext) {
+    let secondary = if cfg!(target_os = "macos") { "cmd-" } else { "ctrl-" };
+    cx.simulate_keystrokes(&keys.replace("secondary-", secondary));
+}
+
+/// The text with `¦` at the caret, or around the selection.
+fn shown(editor: &Entity<Editor>, cx: &mut VisualTestContext) -> String {
+    editor.read_with(cx, |editor, cx| {
+        let document = editor.document.read(cx).buffer.document();
+        let range = document.selection().range();
+        let mut text = document.text().as_str().to_owned();
+        text.insert(range.end, '¦');
+        if !range.is_empty() {
+            text.insert(range.start, '¦');
+        }
+        text
+    })
+}
+
+/// Where the caret would be for an offset, in the window.
+fn point_at(editor: &Entity<Editor>, offset: usize, cx: &mut VisualTestContext) -> Point<Pixels> {
+    let bounds = cx.update(|_, cx| editor.update(cx, |editor, cx| editor.caret_bounds(offset, cx)));
+    bounds.expect("the offset is on screen").center()
+}
+
+fn long_document() -> String {
+    format!("¦{}", "A paragraph.\n\n".repeat(20_000))
+}
+
+#[gpui::test]
+fn typing_inserts_at_the_caret(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "ab¦d");
+    cx.simulate_input("c");
+    assert_eq!(shown(&editor, cx), "abc¦d");
+}
+
+#[gpui::test]
+fn enter_starts_a_new_paragraph_in_visual(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "one¦");
+    press("enter", cx);
+    cx.simulate_input("two");
+    assert_eq!(shown(&editor, cx), "one\n\ntwo¦");
+}
+
+#[gpui::test]
+fn enter_starts_a_new_line_in_source(cx: &mut TestAppContext) {
+    let (editor, cx) = open(cx, "one¦", ViewKind::Source);
+    press("enter", cx);
+    assert_eq!(shown(&editor, cx), "one\n¦");
+}
+
+#[gpui::test]
+fn backspace_deletes_a_whole_character(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "a👩‍👩‍👧¦");
+    press("backspace", cx);
+    assert_eq!(shown(&editor, cx), "a¦");
+}
+
+#[gpui::test]
+fn undo_and_redo_restore_text_and_caret(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "a¦c");
+    cx.simulate_input("b");
+    press("secondary-z", cx);
+    assert_eq!(shown(&editor, cx), "a¦c");
+    press("secondary-shift-z", cx);
+    assert_eq!(shown(&editor, cx), "ab¦c");
+}
+
+#[gpui::test]
+fn the_right_arrow_crosses_a_paragraph_gap(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "one¦\n\ntwo");
+    press("right", cx);
+    assert_eq!(shown(&editor, cx), "one\n\n¦two");
+}
+
+#[gpui::test]
+fn the_left_arrow_crosses_a_paragraph_gap(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "one\n\n¦two");
+    press("left", cx);
+    assert_eq!(shown(&editor, cx), "one¦\n\ntwo");
+}
+
+#[gpui::test]
+fn the_down_arrow_keeps_its_column_across_short_lines(cx: &mut TestAppContext) {
+    let (editor, cx) = open(cx, "abcd¦\nx\nabcdef", ViewKind::Source);
+    press("down down", cx);
+    assert_eq!(shown(&editor, cx), "abcd\nx\nabcd¦ef");
+}
+
+#[gpui::test]
+fn the_up_arrow_on_the_first_line_goes_to_the_start(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "abc¦d");
+    press("up", cx);
+    assert_eq!(shown(&editor, cx), "¦abcd");
+}
+
+#[gpui::test]
+fn shift_and_an_arrow_select(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "ab¦cd");
+    press("shift-right shift-right", cx);
+    assert_eq!(shown(&editor, cx), "ab¦cd¦");
+}
+
+#[gpui::test]
+fn home_and_end_stay_on_the_line(cx: &mut TestAppContext) {
+    let (editor, cx) = open(cx, "ab\ncd¦ef\ngh", ViewKind::Source);
+    press("home", cx);
+    assert_eq!(shown(&editor, cx), "ab\n¦cdef\ngh");
+    press("end", cx);
+    assert_eq!(shown(&editor, cx), "ab\ncdef¦\ngh");
+}
+
+#[gpui::test]
+fn copying_and_pasting_keeps_the_markdown(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "¦**a**");
+    press("secondary-a secondary-c end secondary-v", cx);
+    assert_eq!(shown(&editor, cx), "**a****a**¦");
+}
+
+#[gpui::test]
+fn pasted_lines_take_the_documents_line_ending(cx: &mut TestAppContext) {
+    let (editor, cx) = open(cx, "a\r\n¦", ViewKind::Source);
+    cx.write_to_clipboard(ClipboardItem::new_string("b\nc".into()));
+    press("secondary-v", cx);
+    assert_eq!(shown(&editor, cx), "a\r\nb\r\nc¦");
+}
+
+#[gpui::test]
+fn the_bold_shortcut_wraps_the_selection(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "¦word");
+    press("secondary-a secondary-b", cx);
+    assert_eq!(shown(&editor, cx), "**¦word¦**");
+}
+
+#[gpui::test]
+fn clicking_places_the_caret(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "¦one\n\ntwo **bold** end");
+    let target = point_at(&editor, 20, cx);
+    cx.simulate_click(target, Modifiers::none());
+    assert_eq!(shown(&editor, cx), "one\n\ntwo **bold** en¦d");
+}
+
+#[gpui::test]
+fn dragging_selects(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "one two¦");
+    let (from, to) = (point_at(&editor, 1, cx), point_at(&editor, 5, cx));
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    assert_eq!(shown(&editor, cx), "o¦ne t¦wo");
+}
+
+#[gpui::test]
+fn clicking_beside_a_marker_does_not_select(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "¦one **two** three");
+    let target = point_at(&editor, 8, cx);
+    cx.simulate_mouse_down(target, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(target, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(target, MouseButton::Left, Modifiers::none());
+    assert_eq!(shown(&editor, cx), "one **tw¦o** three");
+}
+
+#[gpui::test]
+fn a_double_click_selects_a_word(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "¦one two three");
+    let position = point_at(&editor, 5, cx);
+    cx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position,
+        click_count: 2,
+        ..Default::default()
+    });
+    assert_eq!(shown(&editor, cx), "one ¦two¦ three");
+}
+
+#[gpui::test]
+fn clicking_a_task_box_checks_it(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "¦text\n\n- [ ] task");
+    let text = point_at(&editor, 12, cx);
+    cx.simulate_click(point(text.x - px(16.0), text.y), Modifiers::none());
+    assert_eq!(shown(&editor, cx), "¦text\n\n- [x] task");
+}
+
+#[gpui::test]
+fn the_preview_cannot_be_typed_in(cx: &mut TestAppContext) {
+    let (editor, cx) = open(cx, "a¦", ViewKind::Preview);
+    cx.simulate_input("b");
+    press("enter backspace", cx);
+    assert_eq!(shown(&editor, cx), "a¦");
+}
+
+#[gpui::test]
+fn input_method_text_is_provisional_until_committed(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "a¦");
+    let compose = |editor: &mut Editor, text: &str, window: &mut Window, cx: &mut Context<_>| {
+        editor.replace_and_mark_text_in_range(None, text, None, window, cx);
+    };
+    cx.update(|window, cx| {
+        editor.update(cx, |editor, cx| {
+            compose(editor, "に", window, cx);
+            compose(editor, "にほ", window, cx);
+            assert_eq!(editor.marked_text_range(window, cx), Some(1..3));
+            editor.replace_text_in_range(None, "日本", window, cx);
+            assert_eq!(editor.marked_text_range(window, cx), None);
+        });
+    });
+    assert_eq!(shown(&editor, cx), "a日本¦");
+    press("secondary-z", cx);
+    assert_eq!(shown(&editor, cx), "a¦");
+}
+
+#[gpui::test]
+fn only_blocks_near_the_screen_are_laid_out(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, &long_document());
+    let count = editor.read_with(cx, |editor, _| editor.layouts.len());
+    assert!(count > 0 && count < 200, "{count} blocks were laid out");
+}
+
+#[gpui::test]
+fn the_caret_is_scrolled_into_view(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, &long_document());
+    press("secondary-end", cx);
+    let end = long_document().len() - '¦'.len_utf8();
+    let caret = point_at(&editor, end, cx);
+    let height = cx.update(|window, _| window.viewport_size().height);
+    assert!(caret.y > px(0.0) && caret.y < height);
+}
+
+#[gpui::test]
+fn scrolling_stops_at_both_ends(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, &long_document());
+    let start = editor.read_with(cx, |editor, _| editor.position());
+    let scroll = |lines: f32, cx: &mut VisualTestContext| {
+        cx.simulate_event(ScrollWheelEvent {
+            position: point(px(300.0), px(300.0)),
+            delta: ScrollDelta::Lines(point(0.0, lines)),
+            ..Default::default()
+        });
+    };
+    scroll(-100.0, cx);
+    assert!(editor.read_with(cx, |editor, _| editor.position()) > start);
+    scroll(500.0, cx);
+    assert_eq!(editor.read_with(cx, |editor, _| editor.position()), start);
+}
+
+#[gpui::test]
+fn a_slash_opens_the_block_menu_and_enter_inserts(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "¦");
+    cx.simulate_input("/quo");
+    press("enter", cx);
+    assert_eq!(shown(&editor, cx), "> ¦");
+    press("secondary-z", cx);
+    assert_eq!(shown(&editor, cx), "/quo¦");
+}
+
+#[gpui::test]
+fn escape_closes_the_block_menu(cx: &mut TestAppContext) {
+    let (editor, cx) = open(cx, "¦", ViewKind::Source);
+    cx.simulate_input("/quo");
+    press("escape enter", cx);
+    assert_eq!(shown(&editor, cx), "/quo\n¦");
+}
+
+#[gpui::test]
+fn two_views_share_the_text(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "a¦");
+    let other = cx.update(|window, cx| {
+        let (document, media) =
+            editor.read_with(cx, |editor, _| (editor.document.clone(), editor.media.clone()));
+        cx.new(|cx| Editor::new(document, media, ViewKind::Source, 16.0, window, cx))
+    });
+    cx.simulate_input("b");
+    assert_eq!(shown(&other, cx), "ab¦");
+}

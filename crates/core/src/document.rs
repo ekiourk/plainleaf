@@ -8,6 +8,8 @@ pub enum EditKind {
     Typing,
     Deleting,
     Command,
+    /// Completes the edit before it, as one step.
+    Joined,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +18,7 @@ enum Group {
     Deleting,
     Composing,
     Single,
+    Joined,
 }
 
 struct Step {
@@ -100,6 +103,7 @@ impl Document {
             EditKind::Typing => Group::Typing,
             EditKind::Deleting => Group::Deleting,
             EditKind::Command => Group::Single,
+            EditKind::Joined => Group::Joined,
         };
         self.record(transaction, group);
     }
@@ -207,6 +211,9 @@ impl Document {
     }
 
     fn joins_open_step(&self, transaction: &Transaction, group: Group) -> bool {
+        if group == Group::Joined {
+            return self.open_group.is_some();
+        }
         if group == Group::Single || self.open_group != Some(group) {
             return false;
         }

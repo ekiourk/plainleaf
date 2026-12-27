@@ -100,6 +100,8 @@ pub enum Control {
 
 pub struct BlockLayout {
     pub height: f32,
+    /// Whether a picture or code color was still being prepared.
+    pub is_waiting: bool,
     pub shapes: Vec<Shape>,
     pub controls: Vec<(Bounds<Pixels>, Control)>,
     /// Text that isn't part of the document, such as list markers.
@@ -118,6 +120,7 @@ pub struct CaretBounds {
 
 impl BlockLayout {
     pub fn new(input: &BlockInput<'_>, media: &mut Media, window: &Window) -> Self {
+        media.was_pending = false;
         let mut builder = Builder {
             input,
             palette: media.palette.clone(),
@@ -125,6 +128,7 @@ impl BlockLayout {
             window,
             layout: Self {
                 height: 0.0,
+                is_waiting: false,
                 shapes: vec![],
                 controls: vec![],
                 labels: vec![],
@@ -136,7 +140,8 @@ impl BlockLayout {
             ViewKind::Source => builder.source(),
             _ => builder.rendered(),
         }
-        builder.layout
+        let is_waiting = builder.media.was_pending;
+        Self { is_waiting, ..builder.layout }
     }
 
     /// The caret for a source offset in the block.
@@ -168,16 +173,7 @@ impl BlockLayout {
         let y = y - f32::from(text.origin.y);
         let line = text.lines.iter().find(|line| y < line.top + line.height);
         let line = line.or(text.lines.last())?;
-        let shown = line.index_at(x - f32::from(text.origin.x) - line.left);
-        // The end of a wrapped line belongs to the next one.
-        let is_wrapped = shown == line.shown.end
-            && text.lines.iter().any(|next| next.shown.start == shown && next.top > line.top);
-        let shown = if is_wrapped && shown > line.shown.start {
-            text.projection.text.floor_char_boundary(shown - 1)
-        } else {
-            shown
-        };
-        Some(text.projection.to_source(shown))
+        Some(text.offset_on(line, position.x - text.origin.x))
     }
 
     /// The link under a point in the block.
@@ -194,6 +190,57 @@ impl BlockLayout {
             };
             let run = text.projection.runs.iter().find(|run| run.range.contains(&shown))?;
             run.style.link.as_deref().map(SharedString::from)
+        })
+    }
+
+    /// The offset one visual line above or below, or `None` if that's
+    /// outside the block.
+    pub fn beside(&self, offset: usize, x: f32, down: bool) -> Option<usize> {
+        let text = self.box_for(offset)?;
+        let line = text.line_for(text.projection.from_source(offset));
+        let top = f32::from(text.origin.y) + line.top;
+        let bottom = top + line.height;
+        let ahead = |line: &PlacedLine<'_>| {
+            if down { line.top >= bottom - 1.0 } else { line.bottom() <= top + 1.0 }
+        };
+        self.nearest_line(x, down, ahead)
+    }
+
+    /// The offset on the first or last visual line that is closest to `x`.
+    pub fn entry(&self, x: f32, from_top: bool) -> Option<usize> {
+        self.nearest_line(x, from_top, |_| true)
+    }
+
+    /// Looks for the topmost or bottommost matching line. Cells of one row
+    /// count as one line.
+    fn nearest_line(
+        &self,
+        x: f32,
+        topmost: bool,
+        matches: impl Fn(&PlacedLine<'_>) -> bool,
+    ) -> Option<usize> {
+        let lines: Vec<_> = self.placed_lines().filter(matches).collect();
+        let tops = lines.iter().map(|line| line.top);
+        let top = if topmost { tops.reduce(f32::min) } else { tops.reduce(f32::max) }?;
+        let distance = |line: &PlacedLine<'_>| {
+            let left = f32::from(line.text.origin.x);
+            (left - x).max(x - left - line.text.width).max(0.0)
+        };
+        let found = lines
+            .iter()
+            .filter(|line| (line.top - top).abs() < 1.0)
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
+        let middle = point(px(x), px(found.top + found.line.height / 2.0));
+        Some(found.text.offset_on(found.line, middle.x - found.text.origin.x))
+    }
+
+    fn placed_lines(&self) -> impl Iterator<Item = PlacedLine<'_>> {
+        self.boxes.iter().flat_map(|text| {
+            text.lines.iter().map(move |line| PlacedLine {
+                top: f32::from(text.origin.y) + line.top,
+                text,
+                line,
+            })
         })
     }
 
@@ -300,7 +347,34 @@ fn paint_picture(bounds: Bounds<Pixels>, drawn: &Drawn, window: &mut Window) {
     let _ = window.paint_image(bounds, bounds, corners, drawn.image.clone(), 0, false);
 }
 
+/// A visual line and where its box puts it in the block.
+struct PlacedLine<'a> {
+    text: &'a TextBox,
+    line: &'a Line,
+    top: f32,
+}
+
+impl PlacedLine<'_> {
+    fn bottom(&self) -> f32 {
+        self.top + self.line.height
+    }
+}
+
 impl TextBox {
+    /// The source offset at `x` on one of the box's lines.
+    fn offset_on(&self, line: &Line, x: Pixels) -> usize {
+        let shown = line.index_at(f32::from(x) - line.left);
+        // The end of a wrapped line belongs to the next one.
+        let is_wrapped = shown == line.shown.end
+            && self.lines.iter().any(|next| next.shown.start == shown && next.top > line.top);
+        let shown = if is_wrapped && shown > line.shown.start {
+            self.projection.text.floor_char_boundary(shown - 1)
+        } else {
+            shown
+        };
+        self.projection.to_source(shown)
+    }
+
     fn line_for(&self, shown: usize) -> &Line {
         let after = self.lines.partition_point(|line| line.shown.start <= shown);
         &self.lines[after.saturating_sub(1)]
@@ -328,13 +402,23 @@ impl Line {
             return self.shown.start;
         };
         match &piece.content {
-            Content::Text(shaped) => {
-                piece.shown.start + shaped.closest_index_for_x(px((x - piece.x).max(0.0)))
-            }
+            Content::Text(shaped) => piece.shown.start + closest_index(shaped, px(x - piece.x)),
             Content::Picture(_) if x < piece.x + piece.width / 2.0 => piece.shown.start,
             Content::Picture(_) => piece.shown.end,
         }
     }
+}
+
+/// The character boundary closest to `x`. GPUI's own version never returns the
+/// start of the last character.
+fn closest_index(line: &ShapedLine, x: Pixels) -> usize {
+    let glyphs = line.runs.iter().flat_map(|run| &run.glyphs);
+    let stops = glyphs.map(|glyph| (glyph.index, glyph.position.x));
+    let distance = |stop: &(usize, Pixels)| f32::from(stop.1 - x).abs();
+    stops
+        .chain([(line.len(), line.width)])
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+        .map_or(0, |(index, _)| index)
 }
 
 /// The base look of a text box. Runs add their own style.
@@ -442,16 +526,17 @@ impl Builder<'_> {
             BlockKind::Code { language, body } => {
                 let code = &input.source[body.clone()];
                 if language == "mermaid" {
-                    let code = self.body_text(body);
-                    let figure = Figure::Diagram { source: code };
+                    let source = body_text(input.block, input.source).unwrap_or_default();
+                    let figure = Figure::Diagram { source };
                     self.figure(figure, left, width, "mermaid");
                 } else {
                     let label = if language.is_empty() { "text" } else { language };
                     self.card(left, width, Some(label), Some((language, code)), true);
                 }
             }
-            BlockKind::Math { body } => {
-                let figure = Figure::Math { tex: self.body_text(body), display: true };
+            BlockKind::Math { .. } => {
+                let tex = body_text(input.block, input.source).unwrap_or_default();
+                let figure = Figure::Math { tex, display: true };
                 self.figure(figure, left, width, "math");
             }
             BlockKind::Table(table) => self.table(table, left, width),
@@ -800,12 +885,6 @@ impl Builder<'_> {
             border: Some(border),
             radius: 0.0,
         });
-    }
-
-    /// The code between the fences, without the containers' prefix.
-    fn body_text(&self, body: &Range<usize>) -> String {
-        let (block, source) = (self.input.block, self.input.source);
-        Projection::part(block, source, body.clone(), &Reveal::Nothing).text
     }
 
     /// Code colors, in positions of the shown text.
@@ -1193,6 +1272,14 @@ fn callout_label(callout: Callout) -> &'static str {
         Callout::Warning => "Warning",
         Callout::Caution => "Caution",
     }
+}
+
+/// The content of a code or math block without its fences.
+pub fn body_text(block: &Block, source: &str) -> Option<String> {
+    let (BlockKind::Code { body, .. } | BlockKind::Math { body }) = &block.kind else {
+        return None;
+    };
+    Some(Projection::part(block, source, body.clone(), &Reveal::Nothing).text)
 }
 
 fn is_comment(source: &str) -> bool {

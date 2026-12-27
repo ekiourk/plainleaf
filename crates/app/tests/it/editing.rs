@@ -326,6 +326,12 @@ fn quoting_prefixes_every_selected_line_and_toggles() {
 }
 
 #[test]
+fn quoting_an_empty_line_is_ready_for_text() {
+    let quote = |doc: &Document, _: &DisplayDocument| Some(editing::toggle_quote(doc));
+    assert_eq!(run("¦", &quote).unwrap(), "> ¦");
+}
+
+#[test]
 fn inserted_blocks_are_separated_from_text_around_them() {
     assert_eq!(insert("a¦", Snippet::Code), "a\n\n```\n¦\n```");
     assert_eq!(insert("a\n¦\nb", Snippet::Code), "a\n\n```\n¦\n```\n\nb");

@@ -15,6 +15,7 @@ pub use inline::{link, toggle_wrap};
 pub use lines::{set_heading, toggle_list, toggle_quote, type_text};
 pub use lists::{indent, outdent, toggle_task};
 pub use newline::newline;
+pub use prefix::line_ending;
 pub use table::format_table;
 
 /// Which kind of view the user edits in.
