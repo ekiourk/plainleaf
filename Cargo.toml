@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+plainleaf-core = { path = "crates/core" }
+plainleaf-markdown = { path = "crates/markdown" }
+plainleaf-render = { path = "crates/render" }
+plainleaf-app = { path = "crates/app" }
+plainleaf-gpui = { path = "crates/gpui" }
+
+anyhow = "1"
+comrak = { version = "=1.4.0", default-features = false }
+gpui = { version = "=0.3.0" }
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
+mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
+proptest = "1"
+ratex-layout = "=0.1.16"
+ratex-parser = "=0.1.16"
+ratex-svg = { version = "=0.1.16", features = ["embed-fonts"] }
+rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }
+tempfile = "3"
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
+unicode-segmentation = "1"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

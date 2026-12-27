@@ -1,0 +1,16 @@
+[package]
+name = "plainleaf-gpui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+plainleaf-core.workspace = true
+plainleaf-app.workspace = true
+anyhow.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+rfd.workspace = true

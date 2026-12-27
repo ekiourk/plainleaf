@@ -1,0 +1,16 @@
+[package]
+name = "plainleaf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+plainleaf-core.workspace = true
+plainleaf-markdown.workspace = true
+plainleaf-render.workspace = true
+plainleaf-app.workspace = true
+plainleaf-gpui.workspace = true
+anyhow.workspace = true
