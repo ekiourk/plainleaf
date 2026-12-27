@@ -5,6 +5,7 @@ mod block_layout;
 mod carry;
 mod chrome;
 mod colors;
+mod dialog;
 mod editor;
 mod field;
 mod keys;
@@ -59,6 +60,7 @@ pub fn run(parts: Parts, launch: Launch) {
         Store::install(parts, folders, cx);
         keys::bind(cx);
         menus::install(cx);
+        dialog::install(cx);
         cx.on_app_quit(|cx| {
             Store::global(cx).update(cx, |store, cx| {
                 store.keep_drafts(cx);

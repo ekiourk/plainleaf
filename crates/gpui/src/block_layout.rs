@@ -11,6 +11,7 @@ use plainleaf_core::{
     Align, Block, BlockKind, Callout, Color, Container, Figure, Marker, Object, Palette,
     Projection, Reveal, Run, RunKind, Style, Table, Token,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
     colors::{callout_color, color, faded, token_color},
@@ -27,6 +28,9 @@ const ITEM_INDENT: f32 = 26.0;
 const QUOTE_INDENT: f32 = 20.0;
 const CARD_PADDING: f32 = 14.0;
 const CELL_PADDING: f32 = 10.0;
+/// Longer text is shaped in several pieces. Splitting a piece for a line
+/// copies the rest of it, which would take too long for a huge one.
+const LONGEST_PIECE: usize = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewKind {
@@ -57,6 +61,9 @@ enum Content {
 
 struct Piece {
     shown: Range<usize>,
+    /// The text that was shaped together. Lines take parts of it.
+    #[cfg(test)]
+    shaped_from: Range<usize>,
     x: f32,
     width: f32,
     /// How far the piece is raised above the baseline.
@@ -1044,7 +1051,15 @@ impl Builder<'_> {
                     Content::Text(shaped) => shaped.width.into(),
                     Content::Picture(drawn) => drawn.width,
                 };
-                pieces.push(Piece { shown: part.clone(), x: 0.0, width, raise: 0.0, content });
+                pieces.push(Piece {
+                    shown: part.clone(),
+                    #[cfg(test)]
+                    shaped_from: part.clone(),
+                    x: 0.0,
+                    width,
+                    raise: 0.0,
+                    content,
+                });
                 pending_range = part.end..part.end;
                 continue;
             }
@@ -1054,22 +1069,25 @@ impl Builder<'_> {
                 pending_range = part.start..part.start;
                 pending_metrics = metrics;
             }
-            pending_range.end = part.end;
             let is_syntax = run.kind == RunKind::Syntax;
             let mut at = part.start;
             while at < part.end {
+                if at >= piece_end(text, pending_range.start) {
+                    self.flush(text, &mut pending, &pending_range, pending_metrics, &mut pieces);
+                    pending_range = at..at;
+                }
+                let stop = piece_end(text, pending_range.start).min(part.end);
                 while tokens.peek().is_some_and(|(token, _)| token.end <= at) {
                     tokens.next();
                 }
                 let (end, token) = match tokens.peek() {
-                    Some((token, kind)) if token.start <= at => {
-                        (token.end.min(part.end), Some(*kind))
-                    }
-                    Some((token, _)) => (token.start.min(part.end), None),
-                    None => (part.end, None),
+                    Some((token, kind)) if token.start <= at => (token.end.min(stop), Some(*kind)),
+                    Some((token, _)) => (token.start.min(stop), None),
+                    None => (stop, None),
                 };
                 pending.push(self.text_run(end - at, &run.style, is_syntax, look, token));
                 at = end;
+                pending_range.end = at;
             }
         }
         self.flush(text, &mut pending, &pending_range, pending_metrics, &mut pieces);
@@ -1092,6 +1110,8 @@ impl Builder<'_> {
         runs.clear();
         pieces.push(Piece {
             shown: range.clone(),
+            #[cfg(test)]
+            shaped_from: range.clone(),
             x: 0.0,
             width: shaped.width.into(),
             raise,
@@ -1172,6 +1192,22 @@ fn run_metrics(style: &Style, look: Look) -> (f32, f32) {
     }
 }
 
+/// Where a piece that starts at `start` has to end: after a space if there is
+/// one, and never inside a character.
+fn piece_end(text: &str, start: usize) -> usize {
+    let limit = start + LONGEST_PIECE;
+    if limit >= text.len() {
+        return text.len();
+    }
+    let part = &text[start..text.floor_char_boundary(limit)];
+    if let Some(space) = part.rfind(' ') {
+        return start + space + 1;
+    }
+    // The last character may continue behind the limit.
+    let last = part.grapheme_indices(true).next_back().map_or(0, |(at, _)| at);
+    start + if last > 0 { last } else { part.len() }
+}
+
 /// Splits shaped pieces into lines and aligns them on a baseline.
 fn break_lines(text: &str, start: usize, pieces: Vec<Piece>, width: f32, look: Look) -> Vec<Line> {
     let mut x = vec![0.0; text.len() + 1];
@@ -1198,19 +1234,22 @@ fn break_lines(text: &str, start: usize, pieces: Vec<Piece>, width: f32, look: L
     }
     x[text.len()] = at;
 
-    let mut pieces = pieces.into_iter().peekable();
+    let mut pieces = pieces.into_iter();
+    let mut next = pieces.next();
     let mut lines = vec![];
     for range in wrap(text, &x, width) {
         let range = range.start + start..range.end + start;
         let mut line_pieces = vec![];
         let mut left = 0.0;
-        while let Some(mut piece) = pieces.next_if(|piece| piece.shown.start < range.end) {
+        while let Some(mut piece) = next.take_if(|piece| piece.shown.start < range.end) {
             if piece.shown.end > range.end
                 && let Content::Text(shaped) = &piece.content
             {
                 let (head, tail) = shaped.split_at(range.end - piece.shown.start);
                 let rest = Piece {
                     shown: range.end..piece.shown.end,
+                    #[cfg(test)]
+                    shaped_from: piece.shaped_from.clone(),
                     x: 0.0,
                     width: tail.width.into(),
                     raise: piece.raise,
@@ -1221,14 +1260,13 @@ fn break_lines(text: &str, start: usize, pieces: Vec<Piece>, width: f32, look: L
                 piece.content = Content::Text(Box::new(head));
                 piece.x = left;
                 line_pieces.push(piece);
-                // The rest starts the next line.
-                let others: Vec<Piece> = std::iter::once(rest).chain(pieces).collect();
-                pieces = others.into_iter().peekable();
+                next = Some(rest);
                 break;
             }
             piece.x = left;
             left += piece.width;
             line_pieces.push(piece);
+            next = pieces.next();
         }
         lines.push(measured(range, line_pieces, look));
     }

@@ -431,3 +431,20 @@ fn work_that_another_window_still_shows_can_be_closed_without_asking(cx: &mut Te
     assert!(!cx.has_pending_prompt());
     assert_eq!(titles(&workspace, cx), ["Untitled"]);
 }
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn escape_cancels_a_question_and_enter_accepts_it(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let note = files.write("note.md", "b");
+    let (workspace, cx) = start(cx, &files, &[&note]);
+    cx.update(|_, cx| crate::dialog::install(cx));
+    cx.simulate_input("a");
+    act(CloseTab, cx);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(titles(&workspace, cx), ["note.md"]);
+    act(CloseTab, cx);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(files.read("note.md"), "ab");
+    assert_eq!(titles(&workspace, cx), ["Untitled"]);
+}

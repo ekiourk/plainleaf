@@ -172,3 +172,25 @@ fn an_undrawn_diagram_shows_its_source(cx: &mut TestAppContext) {
 fn a_comment_is_left_out_of_the_preview(cx: &mut TestAppContext) {
     assert_eq!(layout(cx, "<!-- a -->", ViewKind::Preview, Reveal::Nothing).height, 0.0);
 }
+
+#[gpui::test]
+fn long_paragraphs_are_shaped_in_small_pieces(cx: &mut TestAppContext) {
+    let source = "word ".repeat(2_000);
+    let layout = visual(cx, source.trim_end());
+    let pieces = layout.boxes[0].lines.iter().flat_map(|line| &line.pieces);
+    let longest = pieces.map(|piece| piece.shaped_from.len()).max();
+    assert!(longest.unwrap() <= LONGEST_PIECE);
+    assert_eq!(clicked(&layout, 4_000..4_500), (4_000..4_500).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_piece_ends_after_a_space() {
+    let text = format!("{} {}", "a".repeat(1_000), "b".repeat(1_000));
+    assert_eq!(piece_end(&text, 0), 1_001);
+}
+
+#[test]
+fn a_piece_without_spaces_never_splits_a_character() {
+    // Each family takes 18 bytes, and 56 of them fit in 1024.
+    assert_eq!(piece_end(&"👩‍👩‍👧".repeat(100), 0), 56 * 18);
+}
