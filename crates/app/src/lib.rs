@@ -9,6 +9,7 @@ pub mod instance;
 pub mod outline;
 pub mod parts;
 pub mod recovery;
+pub mod sections;
 pub mod session;
 pub mod settings;
 pub mod statistics;

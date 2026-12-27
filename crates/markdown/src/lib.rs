@@ -3,6 +3,7 @@
 mod blocks;
 mod inlines;
 mod options;
+mod sections;
 mod spans;
 
 use std::sync::Arc;

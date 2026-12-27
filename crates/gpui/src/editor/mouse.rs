@@ -117,7 +117,14 @@ impl Editor {
             Some((placed.index, *control))
         });
         let Some((index, control)) = found else { return false };
+        if control == Control::Section
+            && self.view == ViewKind::Preview
+            && self.link_at(position).is_some()
+        {
+            return false;
+        }
         match control {
+            Control::Section => self.toggle_section(index, window, cx),
             Control::Task { .. } => {
                 self.document.update(cx, |session, cx| {
                     let buffer = &mut session.buffer;
@@ -138,6 +145,28 @@ impl Editor {
             }
         }
         true
+    }
+
+    pub(super) fn has_section_control(&self, position: Point<Pixels>) -> bool {
+        self.placed.iter().any(|placed| {
+            let at = position - placed.origin;
+            let mut controls = placed.layout.controls.iter();
+            controls.any(|(area, control)| *control == Control::Section && area.contains(&at))
+        })
+    }
+
+    fn toggle_section(&mut self, index: usize, window: &Window, cx: &mut Context<Self>) {
+        self.sections.toggle(index);
+        let buffer = &self.document.read(cx).buffer;
+        let head = buffer.document().selection().head;
+        if self.is_hidden(buffer.display().block_at(head)) {
+            let summary = buffer.display().range(index);
+            let line = buffer.document().text().line_at(summary.end - 1);
+            let end = buffer.document().text().line_range(line).end;
+            self.select(Selection::caret(end), window, cx);
+        }
+        self.leads = true;
+        cx.notify();
     }
 
     pub(super) fn link_at(&self, position: Point<Pixels>) -> Option<String> {

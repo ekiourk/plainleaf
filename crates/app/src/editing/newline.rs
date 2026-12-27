@@ -36,7 +36,12 @@ pub fn newline(document: &Document, view: &DisplayDocument, mode: Mode) -> Trans
                 return row;
             }
         }
-        BlockKind::Table(_) | BlockKind::Html | BlockKind::FrontMatter | BlockKind::Definition => {
+        BlockKind::Table(_)
+        | BlockKind::Html
+        | BlockKind::SectionStart { .. }
+        | BlockKind::SectionEnd
+        | BlockKind::FrontMatter
+        | BlockKind::Definition => {
             return insert(ending.into());
         }
         _ => {}

@@ -12,6 +12,7 @@ use plainleaf_core::{
 use crate::{
     inlines::Inlines,
     options::options,
+    sections::{self, Part},
     spans::{SpanWriter, line_len, spaces, trailing_ending},
 };
 
@@ -162,6 +163,13 @@ impl<'a> Builder<'a> {
         if lines.end <= self.line {
             return;
         }
+        if let NodeValue::HtmlBlock(html) = value
+            // Lower types are comments, scripts and the like.
+            && html.block_type >= 6
+            && self.sections(range.start, lines.end)
+        {
+            return;
+        }
         let block = self.text.line_start(self.line)..self.text.full_line_range(lines.end - 1).end;
         let range =
             range.start.clamp(block.start, block.end)..range.end.clamp(block.start, block.end);
@@ -222,6 +230,53 @@ impl<'a> Builder<'a> {
         self.emit(kind, spans, block, lines.end);
     }
 
+    /// Emits the parts of an HTML block with collapsible sections. Returns
+    /// whether it has any.
+    fn sections(&mut self, start: usize, end_line: usize) -> bool {
+        let end = self.text.full_line_range(end_line - 1).end;
+        let Some(parts) = sections::split(&self.source[start.min(end)..end]) else { return false };
+        for (count, part) in parts {
+            let first = self.text.line_start(self.line);
+            let block = first..self.text.full_line_range(self.line + count - 1).end;
+            let content_end = block.end - trailing_ending(&self.source[block.clone()]);
+            let levels = self.levels.clone();
+            let mut spans = SpanWriter::new(self.source, &levels, block.clone());
+            // The first line may start with a list marker.
+            let start = start.max(first);
+            spans.structure(start);
+            let element = start..content_end;
+            let plain = Style::default();
+            let kind = match part {
+                Part::Start { open, summary } => {
+                    if let Some(text) = summary {
+                        spans.fill(start + text.start, Some(&element));
+                        let end = start + text.end;
+                        Inlines::new(&mut spans, |pos| self.range(pos)).markup(end, Some(&element));
+                    }
+                    spans.fill(content_end, Some(&element));
+                    BlockKind::SectionStart { open }
+                }
+                Part::End => {
+                    spans.fill(content_end, Some(&element));
+                    BlockKind::SectionEnd
+                }
+                Part::Text => {
+                    spans.structure(first + spans.prefix_len(first));
+                    Inlines::new(&mut spans, |pos| self.range(pos)).markup(content_end, None);
+                    BlockKind::Paragraph
+                }
+                Part::Other => {
+                    spans.structure(first + spans.prefix_len(first));
+                    spans.verbatim(content_end, true, &plain);
+                    BlockKind::Html
+                }
+            };
+            let spans = spans.finish();
+            self.emit(kind, spans, block, self.line + count);
+        }
+        true
+    }
+
     /// Emits each cell's content and treats everything between as structure.
     fn table(
         &self,
@@ -252,6 +307,14 @@ impl<'a> Builder<'a> {
                 let space = raw.end.saturating_sub(1).max(range.end);
                 spans.push(space, SpanKind::Space, &Style::default());
                 cells.push(start - block.start..spans.at - block.start);
+            }
+            // Cells beyond the last column show while the last one is edited.
+            let line = &self.source[spans.at..spans.at + line_len(spans.rest())];
+            let extra = line.trim_end_matches([' ', '\t', '|']).len();
+            if let Some(cell) = cells.last_mut().filter(|_| extra > 0) {
+                let end = spans.at + extra;
+                spans.push(end, SpanKind::Marker(block.start + cell.start..end), &Style::default());
+                cell.end = end - block.start;
             }
             rows.push(cells);
         }

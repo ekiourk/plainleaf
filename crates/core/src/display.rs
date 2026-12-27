@@ -33,6 +33,11 @@ pub enum BlockKind {
     Table(Table),
     Rule,
     Html,
+    /// The start of a collapsible section, with its summary.
+    SectionStart {
+        open: bool,
+    },
+    SectionEnd,
     FrontMatter,
     /// A link reference definition.
     Definition,
@@ -166,6 +171,7 @@ pub struct DisplayDocument {
     ids: Vec<BlockId>,
     starts: Vec<usize>,
     next_id: u64,
+    revision: u64,
 }
 
 impl DisplayDocument {
@@ -181,6 +187,11 @@ impl DisplayDocument {
 
     pub fn is_empty(&self) -> bool {
         self.blocks.is_empty()
+    }
+
+    /// Changes whenever a block does.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn blocks(&self) -> &[Arc<Block>] {
@@ -206,6 +217,7 @@ impl DisplayDocument {
     }
 
     pub fn apply(&mut self, change: Change) {
+        self.revision += 1;
         let first = change.replaced.start;
         let ids = change.blocks.iter().map(|_| {
             self.next_id += 1;

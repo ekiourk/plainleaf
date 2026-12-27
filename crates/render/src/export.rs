@@ -129,6 +129,7 @@ fn clean(html: &str) -> String {
     ammonia::Builder::default()
         .add_tags(["input", "section"])
         .add_generic_attributes(["id", "align"])
+        .add_tag_attributes("details", ["open"])
         .add_tag_attributes("input", ["type", "checked", "disabled"])
         .allowed_classes(HashMap::from(
             ["div", "p", "section", "sup", "a"].map(|tag| (tag, HashSet::from(classes))),

@@ -375,7 +375,7 @@ fn only_blocks_outside_containers_mark_a_restart_point() {
     assert_eq!(tops, [true, true, true, false, true]);
 }
 
-const PARTS: &str = r"(\PC|[ \t\n\r]|\r\n|\n\n|# |> |- |  |    |1\. |- \[ \] |\*|\*\*|_|`|```|~~|==|\$|\$\$|\||\|--\||---|\[|\]\(|\)|!\[|\[\^1\]|\[\^1\]: |&amp;|<br>|<b>|<!--|-->|\\|a|b|:smile:|\[!NOTE\]|<div>|é|😀){0,30}";
+const PARTS: &str = r"(\PC|[ \t\n\r]|\r\n|\n\n|# |> |- |  |    |1\. |- \[ \] |\*|\*\*|_|`|```|~~|==|\$|\$\$|\||\|--\||---|\[|\]\(|\)|!\[|\[\^1\]|\[\^1\]: |&amp;|<br>|<b>|<!--|-->|\\|a|b|:smile:|\[!NOTE\]|<div>|<details>|<summary>|</summary>|</details>|é|😀){0,30}";
 
 /// Every offset the caret visits when moving one character at a time.
 fn caret_walk(source: &str, forward: bool) -> Vec<usize> {
@@ -440,4 +440,69 @@ fn unchanged_blocks_are_reported_once_and_kept() {
     let first = parser.update(&Text::new("one\n\ntwo"), &[]).blocks;
     parser.update(&Text::new("one\n\n2"), &[]);
     assert_eq!(std::sync::Arc::strong_count(&first[0]), 2);
+}
+
+#[test]
+fn a_collapsible_section_shows_its_summary_without_tags() {
+    let parsed =
+        parse("<details>\n<summary><b>More</b> &amp; so on</summary>\n\n*text*\n</details>\n");
+    assert_eq!(parsed.shown(), ["More & so on", "", "text", "", ""]);
+    assert!(parsed.run("More").style.bold);
+}
+
+#[test]
+fn a_summary_can_share_the_line_with_its_section() {
+    assert_eq!(parse("<details><summary>More</summary>\n\ntext").shown()[0], "More");
+}
+
+#[test]
+fn a_summary_can_have_lines_of_its_own() {
+    let parsed = parse("<details open>\n  <summary>\n    <h3>More</h3>\n  </summary>\n\ntext");
+    assert_eq!(parsed.shown()[0], "More");
+}
+
+#[test]
+fn wrappers_around_a_sections_content_are_hidden() {
+    let parsed = parse("<details><summary>A</summary>\n<p>\n\ntext\n\n</p>\n</details>");
+    assert_eq!(parsed.shown(), ["A", "", "text", "", ""]);
+}
+
+#[test]
+fn sections_without_a_blank_line_between_them_stay_apart() {
+    let one = "<details>\n<summary>A</summary>\nfirst <i>text</i>\n</details>\n";
+    let two = "<details>\n<summary>B</summary>\nsecond\n</details>";
+    let parsed = parse(&format!("{one}{two}"));
+    assert_eq!(parsed.shown(), ["A", "first text", "", "B", "second", ""]);
+}
+
+#[test]
+fn a_sections_tags_appear_when_the_caret_is_in_them() {
+    let source = "<details>\n<summary>More</summary>\n\ntext\n\n</details>";
+    assert_eq!(parse(source).revealed(20), "<details>\n<summary>More</summary>");
+}
+
+#[test]
+fn a_section_works_inside_a_list_item() {
+    let parsed = parse("- a\n\n  <details>\n  <summary>More</summary>\n\n  text\n\n  </details>");
+    assert_eq!(parsed.shown(), ["a", "", "More", "", "text", "", ""]);
+}
+
+#[test]
+fn a_commented_out_section_stays_a_comment() {
+    let source = "<!--\n<details>\n<summary>A</summary>\n</details>\n-->";
+    assert_eq!(parse(source).block(0).kind, BlockKind::Html);
+}
+
+#[test]
+fn escaped_pipes_in_table_code_lose_their_backslash() {
+    let parsed = parse("| a |\n| --- |\n| `\\| x \\|` |");
+    assert_eq!(parsed.cells(0)[1], ["| x |"]);
+}
+
+#[test]
+fn the_sample_shows_no_leftover_syntax() {
+    let shown = parse(include_str!("../../../samples/markdown-features.md")).shown().join("\n");
+    for syntax in ["</", "<details", "<kbd", "==", "[!", "[^", "$$", "```"] {
+        assert!(!shown.contains(syntax), "{syntax} is shown");
+    }
 }

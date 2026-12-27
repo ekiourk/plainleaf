@@ -33,6 +33,7 @@ fn layout(cx: &mut TestAppContext, source: &str, view: ViewKind, reveal: Reveal)
             width: WIDTH,
             text_size: 16.0,
             is_gap: false,
+            section: None,
             first_line: 0,
             folder: None,
         };

@@ -49,6 +49,8 @@ pub struct BlockInput<'a> {
     pub text_size: f32,
     /// Whether a blank line only separates two blocks.
     pub is_gap: bool,
+    /// Whether the section that starts here is open, if there is one.
+    pub section: Option<bool>,
     /// The number of the block's first line.
     pub first_line: usize,
     pub folder: Option<&'a std::path::Path>,
@@ -101,8 +103,12 @@ pub struct Shape {
 /// Something in a block that reacts to a click.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
-    Task { checked: bool },
+    Task {
+        checked: bool,
+    },
     Copy,
+    /// Opens or closes a section.
+    Section,
 }
 
 pub struct BlockLayout {
@@ -126,6 +132,19 @@ pub struct CaretBounds {
 }
 
 impl BlockLayout {
+    /// The layout of a block in a closed section.
+    pub fn hidden() -> Self {
+        Self {
+            height: 0.0,
+            is_waiting: false,
+            shapes: vec![],
+            controls: vec![],
+            labels: vec![],
+            pictures: vec![],
+            boxes: vec![],
+        }
+    }
+
     pub fn new(input: &BlockInput<'_>, media: &mut Media, window: &Window) -> Self {
         media.was_pending = false;
         let mut builder = Builder {
@@ -133,15 +152,7 @@ impl BlockLayout {
             palette: media.palette.clone(),
             media,
             window,
-            layout: Self {
-                height: 0.0,
-                is_waiting: false,
-                shapes: vec![],
-                controls: vec![],
-                labels: vec![],
-                pictures: vec![],
-                boxes: vec![],
-            },
+            layout: Self::hidden(),
         };
         match input.view {
             ViewKind::Source => builder.source(),
@@ -495,7 +506,7 @@ impl Builder<'_> {
         let size = input.text_size;
         let is_preview = input.view == ViewKind::Preview;
         match &input.block.kind {
-            BlockKind::Definition if is_preview => return,
+            BlockKind::Definition | BlockKind::SectionEnd if is_preview => return,
             BlockKind::Html if is_preview && is_comment(input.source) => return,
             _ => {}
         }
@@ -528,6 +539,15 @@ impl Builder<'_> {
             }
             BlockKind::Html => {
                 plain = Some(Look { color: self.palette.muted, ..self.code_look() });
+            }
+            BlockKind::SectionStart { .. } => self.section_start(left, width),
+            BlockKind::SectionEnd => {
+                let projection = Projection::new(input.block, input.source, &input.reveal);
+                let is_shown = !projection.text.is_empty();
+                let look = self.code_look();
+                let text = self.text_box(projection, vec![], look, point(px(left), px(0.0)), width);
+                self.layout.height = if is_shown { text.height } else { size * 0.5 };
+                self.layout.boxes.push(text);
             }
             BlockKind::FrontMatter => self.card(left, width, Some("Properties"), None, false),
             BlockKind::Code { language, body } => {
@@ -692,6 +712,34 @@ impl Builder<'_> {
                 self.layout.controls.push((area, Control::Task { checked }));
             }
         }
+    }
+
+    /// The summary of a section, with an arrow that opens it.
+    fn section_start(&mut self, left: f32, width: f32) {
+        let input = self.input;
+        let look = self.text_look();
+        let indent = if input.section.is_some() { input.text_size * 1.3 } else { 0.0 };
+        let projection = Projection::new(input.block, input.source, &input.reveal);
+        let is_empty = projection.text.is_empty();
+        let origin = point(px(left + indent), px(0.0));
+        let text = self.text_box(projection, vec![], look, origin, width - indent);
+        if is_empty {
+            let label = self.label("Details", look);
+            self.layout.labels.push((origin, text.height, label));
+        }
+        if let Some(is_open) = input.section {
+            let height = look.size * look.line_height;
+            let small = Look { size: look.size * 0.65, color: self.palette.muted, ..look };
+            let arrow = self.label(if is_open { "▼" } else { "▶" }, small);
+            self.layout.labels.push((point(px(left + 2.0), px(0.0)), height, arrow));
+            let area = match input.view {
+                ViewKind::Preview => bounds(left, 0.0, width, text.height),
+                _ => bounds(left, 0.0, indent, height),
+            };
+            self.layout.controls.push((area, Control::Section));
+        }
+        self.layout.height = text.height;
+        self.layout.boxes.push(text);
     }
 
     fn callout_title(&mut self, left: f32, width: f32) {

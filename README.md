@@ -5,8 +5,9 @@ A fast, native Markdown editor for Linux, macOS and Windows, written in Rust.
 - **Four layouts**: Source, Split, Preview and Visual. Visual edits formatted
   text directly and shows Markdown syntax only around the caret.
 - **Your text stays yours**: saving changes only what you edited.
-- **Rich blocks**: tables, task lists, callouts, footnotes, highlighted code,
-  Mermaid diagrams and LaTeX math, all drawn without a browser.
+- **Rich blocks**: tables, task lists, callouts, footnotes, collapsible
+  sections, highlighted code, Mermaid diagrams and LaTeX math, all drawn without
+  a browser.
 - **Unsaved work is safe**: a recovery copy is written every second and
   restored after a crash.
 - **Private**: images from the web load only if you allow it.
@@ -72,6 +73,8 @@ use the rest unchanged.
 ```sh
 cargo test --workspace
 ```
+
+To check by eye, open [samples/markdown-features.md](samples/markdown-features.md).
 
 ## License
 

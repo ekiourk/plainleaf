@@ -8,6 +8,7 @@ mod find;
 mod instance;
 mod outline;
 mod recovery;
+mod sections;
 mod session;
 mod settings;
 mod statistics;

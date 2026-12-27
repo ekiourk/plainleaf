@@ -19,6 +19,7 @@ use gpui::{
 };
 use plainleaf_app::{
     editing::{self, Mode},
+    sections::Sections,
     session::Session,
 };
 use plainleaf_core::{
@@ -78,6 +79,7 @@ struct Anchor {
 struct LayoutKey {
     reveal: Reveal,
     is_gap: bool,
+    section: Option<bool>,
     first_line: usize,
     width: f32,
     text_size: f32,
@@ -134,6 +136,7 @@ pub struct Editor {
     reported: Position,
     layouts: HashMap<BlockId, Cached>,
     frame: u64,
+    sections: Sections,
     placed: Vec<Placed>,
     bounds: Bounds<Pixels>,
     goal_x: Option<f32>,
@@ -191,6 +194,7 @@ impl Editor {
             reported: Position::default(),
             layouts: HashMap::new(),
             frame: 0,
+            sections: Sections::default(),
             placed: vec![],
             bounds: Bounds::default(),
             goal_x: None,
@@ -255,6 +259,8 @@ impl Editor {
     /// Scrolls so that `offset` is at the top.
     pub fn scroll_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         let index = self.document.read(cx).buffer.display().block_at(offset);
+        self.update_sections(cx);
+        self.sections.show(index);
         self.anchor = Anchor { index, id: self.block_id(index, cx), offset: -TOP / 2.0 };
         self.leads = true;
         self.follow_caret = false;

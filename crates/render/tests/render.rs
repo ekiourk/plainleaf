@@ -141,3 +141,10 @@ fn exports_keep_tasks_tables_callouts_and_footnotes() {
     assert!(html.contains("markdown-alert-tip"));
     assert!(html.contains("href=\"#fn-1\"") && html.contains("id=\"fn-1\""));
 }
+
+#[test]
+fn exports_keep_collapsible_sections() {
+    let page = export("<details open>\n<summary>More</summary>\n\n*text*\n\n</details>");
+    assert!(page.contains("<details open"), "{page}");
+    assert!(page.contains("<summary>More</summary>"));
+}

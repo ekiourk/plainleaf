@@ -342,3 +342,99 @@ fn outdated_layouts_are_dropped_while_typing(cx: &mut TestAppContext) {
     let count = editor.read_with(cx, |editor, _| editor.layouts.len());
     assert!(count <= 2, "{count} layouts are kept");
 }
+
+const SECTION: &str = "a¦\n\n<details>\n<summary>More</summary>\n\nhidden\n\n</details>\n\nafter";
+
+fn is_on_screen(editor: &Entity<Editor>, text: &str, cx: &mut VisualTestContext) -> bool {
+    editor.read_with(cx, |editor, cx| {
+        let offset = editor.text(cx).as_str().find(text).unwrap();
+        editor.caret_bounds(offset, cx).is_some()
+    })
+}
+
+/// Clicks on the arrow of the first section.
+fn click_arrow(editor: &Entity<Editor>, cx: &mut VisualTestContext) {
+    let arrow = editor.read_with(cx, |editor, _| {
+        editor.placed.iter().find_map(|placed| {
+            let mut controls = placed.layout.controls.iter();
+            let (area, _) = controls.find(|(_, control)| *control == Control::Section)?;
+            Some(placed.origin + area.origin + point(px(4.0), px(8.0)))
+        })
+    });
+    cx.simulate_click(arrow.expect("a section is on screen"), Modifiers::none());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_collapsible_section_opens_and_closes_with_a_click(cx: &mut TestAppContext) {
+    for view in [ViewKind::Visual, ViewKind::Preview] {
+        let (editor, cx) = open(cx, SECTION, view);
+        assert!(!is_on_screen(&editor, "hidden", cx));
+        assert!(is_on_screen(&editor, "after", cx));
+        click_arrow(&editor, cx);
+        assert!(is_on_screen(&editor, "hidden", cx));
+        click_arrow(&editor, cx);
+        assert!(!is_on_screen(&editor, "hidden", cx));
+    }
+}
+
+#[gpui::test]
+fn the_whole_summary_opens_a_section_in_the_preview(cx: &mut TestAppContext) {
+    let (editor, cx) = open(cx, SECTION, ViewKind::Preview);
+    let summary = point_at(&editor, SECTION.replace('¦', "").find("More").unwrap() + 2, cx);
+    cx.simulate_click(summary, Modifiers::none());
+    assert!(is_on_screen(&editor, "hidden", cx));
+}
+
+#[gpui::test]
+fn source_never_hides_a_section(cx: &mut TestAppContext) {
+    let (editor, cx) = open(cx, SECTION, ViewKind::Source);
+    assert!(is_on_screen(&editor, "hidden", cx));
+}
+
+#[gpui::test]
+fn folding_does_not_change_the_document(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, SECTION);
+    click_arrow(&editor, cx);
+    assert_eq!(shown(&editor, cx), SECTION);
+    assert!(!editor.read_with(cx, |editor, cx| editor.document.read(cx).is_dirty()));
+}
+
+#[gpui::test]
+fn the_caret_passes_a_closed_section(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, &SECTION.replace("a¦", "¦a"));
+    press("down down", cx);
+    cx.simulate_input("x");
+    assert!(shown(&editor, cx).contains("x¦after"), "{}", shown(&editor, cx));
+    assert!(!is_on_screen(&editor, "hidden", cx));
+}
+
+#[gpui::test]
+fn a_section_opens_when_the_caret_is_sent_into_it(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, SECTION);
+    let at = SECTION.replace('¦', "").find("hidden").unwrap();
+    cx.update(|window, cx| {
+        editor.update(cx, |editor, cx| editor.select(Selection::caret(at), window, cx));
+    });
+    cx.run_until_parked();
+    assert!(is_on_screen(&editor, "hidden", cx));
+}
+
+#[gpui::test]
+fn going_to_a_heading_in_a_closed_section_opens_it(cx: &mut TestAppContext) {
+    let (editor, cx) = open(cx, SECTION, ViewKind::Preview);
+    let at = SECTION.replace('¦', "").find("hidden").unwrap();
+    cx.update(|_, cx| editor.update(cx, |editor, cx| editor.scroll_to(at, cx)));
+    cx.run_until_parked();
+    assert!(is_on_screen(&editor, "hidden", cx));
+}
+
+#[gpui::test]
+fn closing_a_section_takes_the_caret_out_of_it(cx: &mut TestAppContext) {
+    let marked = SECTION.replace('¦', "").replace("hidden", "hid¦den");
+    let (editor, cx) = visual(cx, &marked);
+    press("right", cx);
+    click_arrow(&editor, cx);
+    assert!(!is_on_screen(&editor, "hidden", cx));
+    assert!(shown(&editor, cx).contains("</summary>¦"));
+}

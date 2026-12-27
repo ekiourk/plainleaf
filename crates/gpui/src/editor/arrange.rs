@@ -24,12 +24,27 @@ impl Editor {
             && !is_blank(index + 1)
     }
 
+    /// Follows changes of the document's collapsible sections.
+    pub(super) fn update_sections(&mut self, cx: &App) {
+        let buffer = &self.document.read(cx).buffer;
+        self.sections.update(buffer.display(), buffer.document().text());
+    }
+
+    /// Whether a block is in a closed section. Source shows everything.
+    pub(super) fn is_hidden(&self, index: usize) -> bool {
+        self.view != ViewKind::Source && self.sections.is_hidden(index)
+    }
+
     pub(super) fn layout(
         &mut self,
         index: usize,
         window: &Window,
         cx: &mut App,
     ) -> Rc<BlockLayout> {
+        self.update_sections(cx);
+        if self.is_hidden(index) {
+            return Rc::new(BlockLayout::hidden());
+        }
         let session = self.document.read(cx);
         let display = session.buffer.display();
         let text = session.buffer.document().text().clone();
@@ -54,6 +69,7 @@ impl Editor {
         let key = LayoutKey {
             reveal: reveal.clone(),
             is_gap: self.is_gap(display, index),
+            section: self.sections.is_open(index),
             first_line,
             width: self.column().1,
             text_size: self.text_size,
@@ -72,6 +88,7 @@ impl Editor {
             width: key.width,
             text_size: key.text_size,
             is_gap: key.is_gap,
+            section: key.section,
             first_line,
             folder: folder.as_deref(),
         };
@@ -96,6 +113,10 @@ impl Editor {
         }
         self.find_anchor(count, cx);
         if std::mem::take(&mut self.follow_caret) {
+            // The caret is never out of sight.
+            let head = self.selection(cx).head;
+            self.update_sections(cx);
+            self.sections.show(self.document.read(cx).buffer.display().block_at(head));
             self.scroll_to_caret(window, cx);
         }
         self.settle_anchor(count, window, cx);
@@ -163,6 +184,9 @@ impl Editor {
                 return height;
             }
             let layout = self.layout(index, window, cx);
+            if self.is_hidden(index) {
+                continue;
+            }
             let range = self.document.read(cx).buffer.display().range(index);
             let origin = self.bounds.origin + point(px(left), px(top));
             top += layout.height;

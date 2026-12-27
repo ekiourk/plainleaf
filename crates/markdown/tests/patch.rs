@@ -86,7 +86,7 @@ fn several_edits_are_patched_together() {
     assert_eq!(editor.display.blocks(), editor.full());
 }
 
-const SOURCE: &str = r"(a|b| |\n|\n\n|# |> |- |\*\*|`|```\n|---\n|\| a \| b \|\n|\|--\|--\|\n|\[\^1\]|\[\^1\]: |é){0,40}";
+const SOURCE: &str = r"(a|b| |\n|\n\n|# |> |- |\*\*|`|```\n|---\n|\| a \| b \|\n|\|--\|--\|\n|\[\^1\]|\[\^1\]: |<details>\n|<summary>|</summary>\n|</details>\n|é){0,40}";
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(3000))]

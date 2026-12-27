@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use comrak::{
     Node,
-    nodes::{NodeValue, Sourcepos},
+    nodes::{NodeCode, NodeValue, Sourcepos},
 };
 use entities::ENTITIES;
 use plainleaf_core::{Object, SpanKind, Style};
@@ -42,7 +42,7 @@ impl<'w, 'a, R: Fn(Sourcepos) -> Range<usize>> Inlines<'w, 'a, R> {
             self.spans.fill(at.start, element);
             let style = open_tags.last().map_or(style, |(_, style)| style).clone();
             if let NodeValue::HtmlInline(html) = &child.data().value {
-                self.html(html, at, &style, &mut open_tags);
+                self.html(html, at.clone(), &at, &style, &mut open_tags);
             } else {
                 self.inline(child, at, &style);
             }
@@ -64,7 +64,7 @@ impl<'w, 'a, R: Fn(Sourcepos) -> Range<usize>> Inlines<'w, 'a, R> {
             }
             NodeValue::Code(code) => {
                 style.code = true;
-                return self.code(code.num_backticks, at, &style);
+                return self.code(code, at, &style);
             }
             NodeValue::Math(math) => {
                 let object = Object::Math { tex: math.literal.clone(), display: math.display_math };
@@ -121,7 +121,8 @@ impl<'w, 'a, R: Fn(Sourcepos) -> Range<usize>> Inlines<'w, 'a, R> {
         self.spans.push(end, SpanKind::Break { hard }, style);
     }
 
-    fn code(&mut self, ticks: usize, at: Range<usize>, style: &Style) {
+    fn code(&mut self, code: &NodeCode, at: Range<usize>, style: &Style) {
+        let ticks = code.num_backticks;
         let source = &self.spans.source[at.clone()];
         let inner = source.get(ticks..source.len().saturating_sub(ticks)).unwrap_or("");
         let padded = inner.len() > 1
@@ -131,8 +132,48 @@ impl<'w, 'a, R: Fn(Sourcepos) -> Range<usize>> Inlines<'w, 'a, R> {
         let fence = ticks + usize::from(padded);
         let close = at.end.saturating_sub(fence).max(at.start);
         self.spans.push(at.start + fence, SpanKind::Marker(at.clone()), style);
+        // Only tables take the backslash away.
+        if !code.literal.contains("\\|") {
+            let inner = &self.spans.source[self.spans.at.min(close)..close];
+            let start = self.spans.at;
+            for (escape, _) in inner.match_indices("\\|") {
+                let escape = start + escape;
+                self.spans.verbatim(escape, false, style);
+                self.spans.push(escape + 1, SpanKind::Marker(at.clone()), style);
+            }
+        }
         self.spans.verbatim(close, false, style);
         self.spans.push(at.end, SpanKind::Marker(at.clone()), style);
+    }
+
+    /// Writes the content of an HTML block up to `to`. Its tags are syntax of
+    /// `element`, or of their own.
+    pub fn markup(&mut self, to: usize, element: Option<&Range<usize>>) {
+        let source = self.spans.source;
+        let mut open: Vec<(String, Style)> = vec![];
+        while self.spans.at < to {
+            let (at, rest) = (self.spans.at, &source[self.spans.at..to]);
+            let style = open.last().map(|(_, style)| style.clone()).unwrap_or_default();
+            if let Some(tag) = tag(rest) {
+                let range = at..at + tag.len();
+                self.html(tag, range.clone(), element.unwrap_or(&range), &style, &mut open);
+            } else if let Some((len, shown)) = entity(rest) {
+                self.spans.push(at + len, SpanKind::Replaced(shown), &style);
+            } else if rest.starts_with(['\r', '\n']) {
+                self.spans.push(at + ending_len(rest), SpanKind::Break { hard: false }, &style);
+                let line = self.spans.at + self.spans.prefix_len(self.spans.at);
+                let indent = source[line.min(to)..to].trim_start_matches([' ', '\t']).len();
+                self.spans.structure(to - indent);
+            } else {
+                let next = |c: char| matches!(c, '<' | '&' | '\r' | '\n');
+                let first = rest.chars().next().map_or(0, char::len_utf8);
+                let len = rest[first..].find(next).map_or(rest.len(), |found| first + found);
+                let ends_line = rest[len..].starts_with(['\r', '\n']);
+                let text = if ends_line { rest[..len].trim_end().len() } else { len };
+                self.spans.push(at + text, SpanKind::Text, &style);
+                self.spans.push(at + len, SpanKind::Space, &style);
+            }
+        }
     }
 
     /// Applies tags that style text. Other tags are hidden.
@@ -140,15 +181,11 @@ impl<'w, 'a, R: Fn(Sourcepos) -> Range<usize>> Inlines<'w, 'a, R> {
         &mut self,
         html: &str,
         at: Range<usize>,
+        element: &Range<usize>,
         style: &Style,
         open: &mut Vec<(String, Style)>,
     ) {
-        let name: String = html
-            .trim_start_matches(['<', '/'])
-            .chars()
-            .take_while(char::is_ascii_alphanumeric)
-            .map(|c| c.to_ascii_lowercase())
-            .collect();
+        let name = tag_name(html);
         if name == "br" {
             return self.spans.push(at.end, SpanKind::Replaced("\n".into()), style);
         }
@@ -165,14 +202,27 @@ impl<'w, 'a, R: Fn(Sourcepos) -> Range<usize>> Inlines<'w, 'a, R> {
         } else if let Some(style) = tag_style(&name, html, style) {
             open.push((name, style));
         }
-        self.spans.push(at.end, SpanKind::Marker(at.clone()), &Style::default());
+        self.spans.push(at.end, SpanKind::Marker(element.clone()), &Style::default());
     }
+}
+
+/// The tag at the start of `html`, if it ends on the same line.
+pub fn tag(html: &str) -> Option<&str> {
+    let name = html.strip_prefix('<')?;
+    let name = name.strip_prefix('/').unwrap_or(name);
+    let end = html.find(['>', '\n']).filter(|&end| html[end..].starts_with('>'))?;
+    name.starts_with(|c: char| c.is_ascii_alphabetic()).then(|| &html[..=end])
+}
+
+pub fn tag_name(tag: &str) -> String {
+    let name = tag.trim_start_matches(['<', '/']).chars();
+    name.take_while(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect()
 }
 
 fn tag_style(name: &str, html: &str, style: &Style) -> Option<Style> {
     let mut style = style.clone();
     match name {
-        "b" | "strong" => style.bold = true,
+        "b" | "strong" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => style.bold = true,
         "i" | "em" => style.italic = true,
         "s" | "del" => style.strike = true,
         "u" | "ins" => style.underline = true,
