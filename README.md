@@ -19,7 +19,7 @@ window never opened, and we don't know yet if real Macs are affected.
 
 ## Download
 
-No version is out yet. Ready-made apps will be on the
+Ready-made apps are on the
 [Releases](https://github.com/ekiourk/plainleaf/releases) page. They aren't
 signed, so macOS and Windows warn before the first start. The Linux app needs
 glibc 2.39 or newer, such as Ubuntu 24.04, Debian 13 or Fedora 40.
