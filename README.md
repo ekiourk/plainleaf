@@ -17,12 +17,49 @@ automated tests launch the app, but nobody has tried it by hand yet.
 On Intel Macs that covers macOS 15 only: on the macOS 26 test machine the
 window never opened, and we don't know yet if real Macs are affected.
 
-## Download
+## Install
 
-Ready-made apps are on the
-[Releases](https://github.com/ekiourk/plainleaf/releases) page. They aren't
-signed, so macOS and Windows warn before the first start. The Linux app needs
-glibc 2.39 or newer, such as Ubuntu 24.04, Debian 13 or Fedora 40.
+PlainLeaf is one file. The commands below download it and put it on your `PATH`.
+All downloads are on the
+[Releases](https://github.com/ekiourk/plainleaf/releases) page.
+
+### Linux
+
+```sh
+mkdir -p ~/.local/bin
+curl -fsSL https://github.com/ekiourk/plainleaf/releases/download/v0.1.0/plainleaf-linux-x64.tar.gz |
+  tar -xz -C ~/.local/bin --strip-components=1 plainleaf-linux-x64/plainleaf
+```
+
+This needs an x86-64 PC with glibc 2.39 or newer, such as Ubuntu 24.04,
+Debian 13 or Fedora 40. If the `plainleaf` command isn't found, add
+`~/.local/bin` to your `PATH`.
+
+### macOS
+
+For Apple silicon. On an Intel Mac, replace `apple-silicon` with `intel` in both
+places:
+
+```sh
+sudo mkdir -p /usr/local/bin
+curl -fsSL https://github.com/ekiourk/plainleaf/releases/download/v0.1.0/plainleaf-macos-apple-silicon.tar.gz |
+  sudo tar -xzo -C /usr/local/bin --strip-components=1 plainleaf-macos-apple-silicon/plainleaf
+```
+
+The app isn't signed. If you download it with a browser instead, macOS blocks the
+first start until you allow it in System Settings, under Privacy & Security.
+
+### Windows
+
+Download
+[plainleaf-windows-x64.zip](https://github.com/ekiourk/plainleaf/releases/download/v0.1.0/plainleaf-windows-x64.zip),
+unpack it and open `plainleaf.exe`. The app isn't signed, so Windows may warn
+you. Choose "More info", then "Run anyway".
+
+### Start and remove
+
+Run `plainleaf`, or `plainleaf notes.md` to open a file. To update, install the
+new version the same way. To remove PlainLeaf, delete the `plainleaf` file.
 
 ## Build
 
@@ -88,8 +125,9 @@ To check by eye, open [samples/markdown-features.md](samples/markdown-features.m
 ## Release
 
 Set `version` in `Cargo.toml`, run `cargo check`, commit both `Cargo.toml` and
-`Cargo.lock`, then push a tag with the same version,
-such as `v0.1.0`. If all checks pass, GitHub publishes the apps as a pre-release.
+`Cargo.lock`, then push a tag with the same version, such as `v0.1.0`. If all
+checks pass, GitHub publishes the apps as a pre-release. Then put the new version
+in the download links under [Install](#install).
 
 ## License
 
