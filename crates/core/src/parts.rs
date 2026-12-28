@@ -15,10 +15,21 @@ pub enum Token {
     Deleted,
 }
 
+/// A programming language that can be chosen for a code block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Language {
+    pub name: String,
+    /// What a code block may call it. The first one is used for new choices.
+    pub tags: Vec<String>,
+}
+
 /// Finds the tokens in code.
 pub trait Highlighter: Send + Sync {
     /// Whether `language`, a name or file extension, is known.
     fn supports(&self, language: &str) -> bool;
+
+    /// The languages to choose from, sorted by name.
+    fn languages(&self) -> Vec<Language>;
 
     /// Tokens in order, without overlaps. Plain code is left out.
     fn highlight(&self, language: &str, code: &str) -> Vec<(Range<usize>, Token)>;

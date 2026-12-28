@@ -39,6 +39,8 @@ pub struct Settings {
     pub load_remote_images: bool,
     pub show_sidebar: bool,
     pub show_outline: bool,
+    /// The source's share of the split view, in thousandths.
+    pub split: u32,
     pub folder: Option<PathBuf>,
     pub recent_files: Vec<PathBuf>,
 }
@@ -52,6 +54,7 @@ impl Default for Settings {
             load_remote_images: false,
             show_sidebar: false,
             show_outline: true,
+            split: 500,
             folder: None,
             recent_files: vec![],
         }
@@ -70,6 +73,7 @@ impl Settings {
             Self::default()
         });
         settings.set_text_size(settings.text_size);
+        settings.set_split(settings.split);
         settings
     }
 
@@ -82,6 +86,11 @@ impl Settings {
 
     pub fn set_text_size(&mut self, size: u32) {
         self.text_size = size.clamp(10, 40);
+    }
+
+    /// Leaves room for both views.
+    pub fn set_split(&mut self, split: u32) {
+        self.split = split.clamp(200, 800);
     }
 
     pub fn remember_file(&mut self, path: &Path) {

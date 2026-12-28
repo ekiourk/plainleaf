@@ -18,6 +18,7 @@ pub fn install(cx: &App) {
             item("Export as HTML…", ExportHtml),
             MenuItem::separator(),
             item("Close Tab", CloseTab),
+            item("Reopen Closed Tab", ReopenTab),
         ]),
         Menu::new("Edit").items([
             item("Undo", Undo),

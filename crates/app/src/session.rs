@@ -11,6 +11,29 @@ use crate::{
     recovery::Draft,
 };
 
+/// What is needed to bring a closed document back.
+#[derive(Clone, Debug)]
+pub struct Closed {
+    file: Option<File>,
+    unsaved: Option<String>,
+    caret: usize,
+}
+
+impl Closed {
+    pub fn path(&self) -> Option<&Path> {
+        self.file.as_ref().map(File::path)
+    }
+
+    pub fn has_unsaved_work(&self) -> bool {
+        self.unsaved.is_some()
+    }
+
+    /// Leaves only the unsaved text, as an untitled document.
+    pub fn without_file(self) -> Self {
+        Self { file: None, ..self }
+    }
+}
+
 pub struct Session {
     pub buffer: Buffer,
     id: u64,
@@ -41,6 +64,41 @@ impl Session {
         buffer.edit(|document| document.mark_unsaved());
         let file = draft.path.and_then(|path| Some(File::open(&path).ok()?.1));
         Self { buffer, id, file, kept_revision: None }
+    }
+
+    /// What to keep when this document closes. `None` if it's empty.
+    pub fn closed(&self) -> Option<Closed> {
+        let document = self.buffer.document();
+        (!self.is_unused()).then(|| Closed {
+            file: self.file.clone(),
+            unsaved: self.is_dirty().then(|| document.text().as_str().to_owned()),
+            caret: document.selection().head,
+        })
+    }
+
+    /// Brings a closed document back. Without unsaved work, its file is read
+    /// again.
+    pub fn reopen(
+        id: u64,
+        closed: Closed,
+        new_parser: ParserFactory,
+        notify: Notify,
+    ) -> Result<Self, FileError> {
+        let Closed { file, unsaved, caret } = closed;
+        let mut session = match (unsaved, file) {
+            (Some(text), file) => {
+                let mut buffer = Buffer::new(&text, new_parser, notify);
+                buffer.edit(|document| document.mark_unsaved());
+                Self { buffer, id, file, kept_revision: None }
+            }
+            (None, Some(file)) => Self::open(id, file.path(), new_parser, notify)?,
+            (None, None) => Self::blank(id, new_parser, notify),
+        };
+        session.buffer.edit(|document| {
+            let caret = document.text().as_str().floor_char_boundary(caret);
+            document.select(Selection::caret(caret));
+        });
+        Ok(session)
     }
 
     /// Identifies the session's draft.

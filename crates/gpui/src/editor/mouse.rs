@@ -39,11 +39,16 @@ impl Editor {
         if self.click_control(event.position, window, cx) {
             return;
         }
-        if (self.view == ViewKind::Preview || event.modifiers.secondary(cx))
-            && let Some(link) = self.link_at(event.position)
-        {
-            cx.emit(EditorEvent::OpenLink(link));
-            return;
+        if self.view == ViewKind::Preview || event.modifiers.secondary(cx) {
+            let link = self.link_at(event.position).map(EditorEvent::OpenLink);
+            let opened =
+                link.or_else(|| self.picture_at(event.position).map(EditorEvent::ShowPicture));
+            if let Some(opened) = opened {
+                // Whatever opens may take the focus.
+                window.prevent_default();
+                cx.emit(opened);
+                return;
+            }
         }
         let Some(offset) = self.offset_at(event.position, cx) else { return };
         let unit = match event.click_count {
@@ -103,20 +108,14 @@ impl Editor {
         }
     }
 
-    /// Ticks a task or copies a code block.
+    /// Runs the control at a point, if there is one.
     pub(super) fn click_control(
         &mut self,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let found = self.placed.iter().find_map(|placed| {
-            let at = position - placed.origin;
-            let mut controls = placed.layout.controls.iter();
-            let (_, control) = controls.find(|(area, _)| area.contains(&at))?;
-            Some((placed.index, *control))
-        });
-        let Some((index, control)) = found else { return false };
+        let Some((index, control, area)) = self.control_at(position) else { return false };
         if control == Control::Section
             && self.view == ViewKind::Preview
             && self.link_at(position).is_some()
@@ -136,6 +135,11 @@ impl Editor {
                 });
                 window.notify_text_input_changed(&self.focus);
             }
+            Control::Language => {
+                self.open_languages(index, area.bottom_left(), window, cx);
+                // The list has the focus now, and the click must not take it.
+                window.prevent_default();
+            }
             Control::Copy => {
                 let buffer = &self.document.read(cx).buffer;
                 let source = buffer.document().text().slice(buffer.display().range(index));
@@ -147,11 +151,16 @@ impl Editor {
         true
     }
 
-    pub(super) fn has_section_control(&self, position: Point<Pixels>) -> bool {
-        self.placed.iter().any(|placed| {
+    /// The control at a point, with its block and its area in the window.
+    pub(super) fn control_at(
+        &self,
+        position: Point<Pixels>,
+    ) -> Option<(usize, Control, Bounds<Pixels>)> {
+        self.placed.iter().find_map(|placed| {
             let at = position - placed.origin;
             let mut controls = placed.layout.controls.iter();
-            controls.any(|(area, control)| *control == Control::Section && area.contains(&at))
+            let (area, control) = controls.find(|(area, _)| area.contains(&at))?;
+            Some((placed.index, *control, Bounds::new(placed.origin + area.origin, area.size)))
         })
     }
 
@@ -174,6 +183,10 @@ impl Editor {
             .iter()
             .find_map(|placed| placed.layout.link_at(position - placed.origin))
             .map(|link| link.to_string())
+    }
+
+    pub(super) fn picture_at(&self, position: Point<Pixels>) -> Option<Picture> {
+        self.placed.iter().find_map(|placed| placed.layout.picture_at(position - placed.origin))
     }
 
     pub(super) fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {

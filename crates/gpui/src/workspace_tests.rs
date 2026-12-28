@@ -1,6 +1,9 @@
 use std::{fs, path::Path, sync::Arc, time::Duration};
 
-use gpui::{Action, Decorations, Modifiers, TestAppContext, Tiling, VisualTestContext, point, px};
+use gpui::{
+    Action, Decorations, Modifiers, MouseButton, TestAppContext, Tiling, VisualTestContext, point,
+    px,
+};
 use plainleaf_app::parts::Parts;
 use plainleaf_core::Selection;
 use plainleaf_markdown::MarkdownParser;
@@ -8,7 +11,7 @@ use plainleaf_render::{Figures, HtmlExporter, SyntectHighlighter};
 use tempfile::TempDir;
 
 use super::*;
-use crate::{keys, store::Folders};
+use crate::{keys, media::Media, store::Folders};
 
 fn parts() -> Parts {
     Parts {
@@ -60,6 +63,13 @@ fn start<'a>(
     cx.update(|cx| {
         keys::bind(cx);
         Store::install(parts(), folders, cx);
+        // Real threads may not wake the test, so nothing is told when a
+        // picture is ready.
+        let media = Store::global(cx).read(cx).media.clone();
+        media.update(cx, |media, cx| {
+            let palette = media.palette.clone();
+            *media = Media::new(parts(), cx.svg_renderer(), palette, Arc::new(|| {}));
+        });
     });
     let (workspace, cx) = cx.add_window_view(Workspace::new);
     cx.update(|window, cx| {
@@ -512,4 +522,347 @@ fn the_close_button_closes_a_saved_window(cx: &mut TestAppContext) {
     cx.simulate_click(button, Modifiers::none());
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 0);
+}
+
+fn active(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    workspace.read_with(cx, |workspace, cx| workspace.tab().session.read(cx).title())
+}
+
+fn activate(workspace: &Entity<Workspace>, index: usize, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| workspace.activate(index, window, cx));
+    });
+    cx.run_until_parked();
+}
+
+/// Presses at one point, moves in steps, and lets go at another.
+fn drag(from: Point<Pixels>, to: Point<Pixels>, cx: &mut VisualTestContext) {
+    let button = MouseButton::Left;
+    cx.simulate_mouse_down(from, button, Modifiers::none());
+    for step in 1..=4 {
+        let at = from + (to - from) * (step as f32 / 4.0);
+        cx.simulate_mouse_move(at, button, Modifiers::none());
+        cx.run_until_parked();
+    }
+    cx.simulate_mouse_up(to, button, Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn three_tabs<'a>(
+    cx: &'a mut TestAppContext,
+    files: &Files,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let [a, b, c] = ["a", "b", "c"].map(|name| files.write(&format!("{name}.md"), name));
+    start(cx, files, &[&a, &b, &c])
+}
+
+#[gpui::test]
+fn reopening_brings_a_closed_tab_back_to_its_place(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (workspace, cx) = three_tabs(cx, &files);
+    activate(&workspace, 0, cx);
+    act(CloseTab, cx);
+    assert_eq!(titles(&workspace, cx), ["b.md", "c.md"]);
+    act(ReopenTab, cx);
+    assert_eq!(titles(&workspace, cx), ["a.md", "b.md", "c.md"]);
+    assert_eq!(active(&workspace, cx), "a.md");
+}
+
+#[gpui::test]
+fn reopening_twice_brings_back_two_tabs(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (workspace, cx) = three_tabs(cx, &files);
+    act(CloseTab, cx);
+    act(CloseTab, cx);
+    act(ReopenTab, cx);
+    act(ReopenTab, cx);
+    assert_eq!(titles(&workspace, cx), ["a.md", "b.md", "c.md"]);
+}
+
+#[gpui::test]
+fn reopening_brings_back_work_that_was_not_saved(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (workspace, cx) = start(cx, &files, &[]);
+    cx.simulate_input("precious");
+    act(CloseTab, cx);
+    cx.simulate_prompt_answer("Don’t Save");
+    cx.run_until_parked();
+    assert_eq!(text(&workspace, cx), "");
+    act(ReopenTab, cx);
+    assert_eq!(text(&workspace, cx), "precious");
+    assert!(is_dirty(&workspace, cx));
+}
+
+#[gpui::test]
+fn work_that_was_given_up_does_not_return_at_the_next_launch(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (_, cx) = start(cx, &files, &[]);
+    cx.simulate_input("a");
+    act(CloseTab, cx);
+    cx.simulate_prompt_answer("Don’t Save");
+    cx.run_until_parked();
+    let count = cx.update(|_, cx| {
+        Store::global(cx).update(cx, |store, cx| {
+            store.keep_drafts(cx);
+            store.finish_drafts();
+        });
+        Store::install(parts(), files.folders(), cx);
+        Store::global(cx).update(cx, |store, cx| store.restore(cx)).len()
+    });
+    assert_eq!(count, 0);
+}
+
+#[gpui::test]
+fn a_deleted_file_cannot_be_reopened(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (workspace, cx) = three_tabs(cx, &files);
+    act(CloseTab, cx);
+    fs::remove_file(files.path("c.md")).unwrap();
+    act(ReopenTab, cx);
+    assert_eq!(titles(&workspace, cx), ["a.md", "b.md"]);
+    let notice = workspace.read_with(cx, |workspace, _| workspace.notice.clone());
+    assert!(notice.unwrap().contains("c.md"));
+}
+
+#[gpui::test]
+fn work_reopened_beside_its_open_file_leaves_that_file_alone(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let note = files.write("note.md", "b");
+    let (workspace, cx) = start(cx, &files, &[&note]);
+    cx.simulate_input("a");
+    act(CloseTab, cx);
+    cx.simulate_prompt_answer("Don’t Save");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| workspace.open_paths(&[note], window, cx));
+    });
+    act(ReopenTab, cx);
+    assert_eq!(titles(&workspace, cx), ["Untitled", "note.md"]);
+    assert_eq!(text(&workspace, cx), "ab");
+}
+
+#[gpui::test]
+fn dragging_a_tab_moves_it_and_keeps_the_shown_document(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (workspace, cx) = three_tabs(cx, &files);
+    activate(&workspace, 1, cx);
+    let place = |name, cx: &mut VisualTestContext| cx.debug_bounds(name).unwrap().center();
+    let (first, last) = (place("tab-0", cx), place("tab-2", cx));
+    drag(first, last, cx);
+    assert_eq!(titles(&workspace, cx), ["b.md", "c.md", "a.md"]);
+    assert_eq!(active(&workspace, cx), "b.md");
+    drag(last, first, cx);
+    assert_eq!(titles(&workspace, cx), ["a.md", "b.md", "c.md"]);
+    assert_eq!(active(&workspace, cx), "b.md");
+}
+
+#[gpui::test]
+fn a_middle_click_closes_a_tab(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (workspace, cx) = three_tabs(cx, &files);
+    let first = cx.debug_bounds("tab-0").unwrap().center();
+    cx.simulate_mouse_down(first, MouseButton::Middle, Modifiers::none());
+    cx.simulate_mouse_up(first, MouseButton::Middle, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(titles(&workspace, cx), ["b.md", "c.md"]);
+}
+
+/// The widths of the two halves of the split view.
+fn split_widths(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> (f32, f32) {
+    let divider = cx.debug_bounds("divider").unwrap().center().x;
+    let views = workspace.read_with(cx, |workspace, _| workspace.views);
+    ((divider - views.left()).into(), (views.right() - divider).into())
+}
+
+#[gpui::test]
+fn dragging_the_divider_resizes_the_split_view_and_is_kept(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (workspace, cx) = start(cx, &files, &[]);
+    act(SetLayout(Layout::Split), cx);
+    let (left, right) = split_widths(&workspace, cx);
+    assert!((left - right).abs() < 2.0, "{left} and {right}");
+    let from = cx.debug_bounds("divider").unwrap().center();
+    drag(from, from - point(px(left / 2.0), px(0.0)), cx);
+    let (left, right) = split_widths(&workspace, cx);
+    assert!((left * 3.0 - right).abs() < 6.0, "{left} and {right}");
+    let kept = cx.update(|_, cx| {
+        Store::install(parts(), files.folders(), cx);
+        Store::global(cx).read(cx).settings.split
+    });
+    assert!((248..=252).contains(&kept), "{kept}");
+}
+
+#[gpui::test]
+fn the_divider_leaves_room_for_both_views(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (workspace, cx) = start(cx, &files, &[]);
+    act(SetLayout(Layout::Split), cx);
+    let from = cx.debug_bounds("divider").unwrap().center();
+    drag(from, point(px(1.0), from.y), cx);
+    let (left, right) = split_widths(&workspace, cx);
+    assert!((left / (left + right) - 0.2).abs() < 0.01, "{left} and {right}");
+}
+
+#[gpui::test]
+fn a_double_click_on_the_divider_makes_both_views_equal(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (workspace, cx) = start(cx, &files, &[]);
+    act(SetLayout(Layout::Split), cx);
+    let from = cx.debug_bounds("divider").unwrap().center();
+    drag(from, from + point(px(100.0), px(0.0)), cx);
+    let at = cx.debug_bounds("divider").unwrap().center();
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: at,
+        button: MouseButton::Left,
+        click_count: 2,
+        ..Default::default()
+    });
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    let (left, right) = split_widths(&workspace, cx);
+    assert!((left - right).abs() < 2.0, "{left} and {right}");
+}
+
+/// Waits until a picture is drawn and returns its middle. Pictures are
+/// prepared on real threads.
+fn picture(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Point<Pixels> {
+    for _ in 0..1000 {
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            Store::global(cx).read(cx).media.clone().update(cx, |_, cx| cx.notify());
+        });
+        cx.run_until_parked();
+        let found = workspace
+            .read_with(cx, |workspace, cx| workspace.main_editor().read(cx).first_picture());
+        if let Some(bounds) = found {
+            return bounds.center();
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("no picture was drawn");
+}
+
+fn note_with_picture(files: &Files) -> PathBuf {
+    image::RgbaImage::from_pixel(60, 40, image::Rgba([200, 0, 0, 255]))
+        .save(files.path("red.png"))
+        .unwrap();
+    files.write("note.md", "text\n\n![](red.png)")
+}
+
+fn shows_viewer(cx: &mut VisualTestContext) -> bool {
+    cx.debug_bounds("viewer").is_some()
+}
+
+#[gpui::test]
+fn a_click_on_a_picture_in_the_preview_enlarges_it_until_escape(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let note = note_with_picture(&files);
+    let (workspace, cx) = start(cx, &files, &[&note]);
+    act(SetLayout(Layout::Preview), cx);
+    let at = picture(&workspace, cx);
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert!(shows_viewer(cx));
+    cx.simulate_keystrokes("escape");
+    assert!(!shows_viewer(cx));
+}
+
+#[gpui::test]
+fn a_click_closes_an_enlarged_picture_but_moving_it_does_not(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let note = note_with_picture(&files);
+    let (workspace, cx) = start(cx, &files, &[&note]);
+    act(SetLayout(Layout::Preview), cx);
+    let at = picture(&workspace, cx);
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    drag(at, at + point(px(80.0), px(0.0)), cx);
+    assert!(shows_viewer(cx));
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert!(!shows_viewer(cx));
+}
+
+#[gpui::test]
+fn in_visual_a_picture_opens_with_the_same_click_as_a_link(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let note = note_with_picture(&files);
+    let (workspace, cx) = start(cx, &files, &[&note]);
+    let at = picture(&workspace, cx);
+    let modifiers = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    cx.simulate_click(at, modifiers);
+    cx.run_until_parked();
+    assert!(shows_viewer(cx));
+    // The document can't be changed behind the picture.
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(text(&workspace, cx), "text\n\n![](red.png)");
+    cx.simulate_input("x");
+    assert_eq!(text(&workspace, cx), "xtext\n\n![](red.png)");
+    let at = picture(&workspace, cx);
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert!(!shows_viewer(cx));
+}
+
+#[gpui::test]
+fn a_diagram_can_be_enlarged(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let note = files.write("note.md", "```mermaid\nflowchart LR\n  A --> B\n```");
+    let (workspace, cx) = start(cx, &files, &[&note]);
+    act(SetLayout(Layout::Preview), cx);
+    let at = picture(&workspace, cx);
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert!(shows_viewer(cx));
+}
+
+#[gpui::test]
+fn math_is_not_a_picture_to_enlarge(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let note = files.write("note.md", "$$\na+b\n$$");
+    let (workspace, cx) = start(cx, &files, &[&note]);
+    act(SetLayout(Layout::Preview), cx);
+    let at = picture(&workspace, cx);
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert!(!shows_viewer(cx));
+}
+
+#[gpui::test]
+fn showing_another_tab_closes_an_enlarged_picture(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (note, other) = (note_with_picture(&files), files.write("b.md", "b"));
+    let (workspace, cx) = start(cx, &files, &[&other, &note]);
+    act(SetLayout(Layout::Preview), cx);
+    let at = picture(&workspace, cx);
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert!(shows_viewer(cx));
+    act(NextTab, cx);
+    assert_eq!(active(&workspace, cx), "b.md");
+    assert!(!shows_viewer(cx));
+}
+
+#[gpui::test]
+fn a_second_press_during_a_resize_makes_both_views_equal(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (workspace, cx) = start(cx, &files, &[]);
+    act(SetLayout(Layout::Split), cx);
+    let from = cx.debug_bounds("divider").unwrap().center();
+    drag(from, from + point(px(100.0), px(0.0)), cx);
+    let at = cx.debug_bounds("divider").unwrap().center();
+    // On a slow computer the first press is still shown during the second.
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: at,
+        button: MouseButton::Left,
+        click_count: 2,
+        ..Default::default()
+    });
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    let (left, right) = split_widths(&workspace, cx);
+    assert!((left - right).abs() < 2.0, "{left} and {right}");
 }

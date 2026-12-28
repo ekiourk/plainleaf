@@ -10,11 +10,13 @@ mod editor;
 mod field;
 mod frame;
 mod keys;
+mod languages;
 mod media;
 mod menus;
 mod sidebar;
 mod slash;
 mod store;
+mod viewer;
 mod workspace;
 mod wrap;
 

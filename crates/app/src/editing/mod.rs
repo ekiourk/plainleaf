@@ -9,7 +9,7 @@ mod newline;
 mod prefix;
 mod table;
 
-pub use blocks::{Snippet, insert_block, slash_query};
+pub use blocks::{Snippet, insert_block, set_language, slash_query};
 pub use delete::{delete_backward, delete_forward, delete_structure};
 pub use inline::{link, toggle_wrap};
 pub use lines::{set_heading, toggle_list, toggle_quote, type_text};

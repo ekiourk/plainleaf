@@ -4,6 +4,7 @@ mod arrange;
 mod commands;
 mod element;
 mod input;
+mod language_menu;
 mod menu;
 mod mouse;
 mod movement;
@@ -34,12 +35,13 @@ use crate::{
         Backspace, Copy, Cut, Delete, DeleteWordLeft, DeleteWordRight, Dismiss, Format, Indent,
         Motion, Move, Newline, Outdent, Paste, Redo, SelectAll, Undo,
     },
-    media::Media,
+    media::{Media, Picture},
     slash,
 };
 
 use commands::formatted;
 use element::EditorElement;
+use language_menu::LanguageMenu;
 
 const TOP: f32 = 28.0;
 const BOTTOM: f32 = 96.0;
@@ -53,11 +55,11 @@ const BLINK: Duration = Duration::from_millis(530);
 /// How often to look for work that ran out of time.
 const POLL: Duration = Duration::from_millis(500);
 
-#[derive(Clone, Debug, PartialEq)]
 pub enum EditorEvent {
     /// The user moved this view.
     Scrolled,
     OpenLink(String),
+    ShowPicture(Picture),
 }
 
 /// The top of the view, as a block and the part of it that's scrolled away.
@@ -144,6 +146,7 @@ pub struct Editor {
     scrollbar_grab: Option<Pixels>,
     menu: Option<SlashMenu>,
     dismissed_menu: Option<usize>,
+    languages: Option<LanguageMenu>,
     matches: Vec<Range<usize>>,
     caret_on: bool,
     blink: Option<Task<()>>,
@@ -202,6 +205,7 @@ impl Editor {
             scrollbar_grab: None,
             menu: None,
             dismissed_menu: None,
+            languages: None,
             matches: vec![],
             caret_on: true,
             blink: None,
@@ -224,6 +228,16 @@ impl Editor {
     pub fn set_matches(&mut self, matches: Vec<Range<usize>>, cx: &mut Context<Self>) {
         self.matches = matches;
         cx.notify();
+    }
+
+    /// Where the first picture on screen is.
+    #[cfg(test)]
+    pub fn first_picture(&self) -> Option<Bounds<Pixels>> {
+        let areas = |placed: &Placed| {
+            let area = placed.layout.picture_areas().into_iter().next()?;
+            Some(Bounds::new(placed.origin + area.origin, area.size))
+        };
+        self.placed.iter().find_map(areas)
     }
 
     pub fn position(&self) -> Position {
@@ -406,6 +420,7 @@ impl Render for Editor {
             }))
             .child(EditorElement { editor: cx.entity() })
             .children(self.render_menu(cx))
+            .children(self.render_languages(cx))
     }
 }
 

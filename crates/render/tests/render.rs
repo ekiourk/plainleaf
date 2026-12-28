@@ -148,3 +148,39 @@ fn exports_keep_collapsible_sections() {
     assert!(page.contains("<details open"), "{page}");
     assert!(page.contains("<summary>More</summary>"));
 }
+
+#[test]
+fn every_offered_language_can_be_highlighted_by_all_its_tags() {
+    let languages = SyntectHighlighter.languages();
+    assert!(languages.len() > 100, "{}", languages.len());
+    for language in languages {
+        assert!(!language.tags.is_empty(), "{language:?}");
+        for tag in &language.tags {
+            assert!(!tag.contains(char::is_whitespace), "{language:?}");
+            assert!(SyntectHighlighter.supports(tag), "{language:?}");
+        }
+    }
+}
+
+#[test]
+fn languages_are_written_with_their_usual_names() {
+    let languages = SyntectHighlighter.languages();
+    let tag = |name: &str| {
+        let found = languages.iter().find(|language| language.name == name);
+        found.map(|language| language.tags[0].as_str())
+    };
+    assert_eq!(tag("Rust"), Some("rust"));
+    assert_eq!(tag("Python"), Some("python"));
+    assert_eq!(tag("Plain Text"), None);
+}
+
+#[test]
+fn languages_are_sorted_and_offered_once() {
+    let languages = SyntectHighlighter.languages();
+    let names: Vec<_> = languages.iter().map(|language| language.name.to_lowercase()).collect();
+    assert!(names.is_sorted());
+    let mut tags: Vec<_> = languages.iter().map(|language| &language.tags[0]).collect();
+    tags.sort();
+    tags.dedup();
+    assert_eq!(tags.len(), languages.len());
+}

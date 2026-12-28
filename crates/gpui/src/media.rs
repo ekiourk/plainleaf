@@ -13,7 +13,7 @@ use plainleaf_app::{
     background::{Background, Notify, State},
     parts::Parts,
 };
-use plainleaf_core::{Figure, Palette, Token};
+use plainleaf_core::{Figure, Language, Palette, Token};
 use smallvec::smallvec;
 
 use crate::carry::{carry_over, shared};
@@ -31,8 +31,18 @@ pub struct Drawn {
     pub image: Arc<RenderImage>,
     pub width: f32,
     pub height: f32,
+    /// The width before it was made to fit the page.
+    pub natural_width: f32,
     /// How far it reaches below the baseline.
     pub depth: f32,
+}
+
+/// Something on the page that can be shown larger.
+#[derive(Clone)]
+pub struct Picture {
+    pub drawn: Drawn,
+    /// Set if it can be drawn again at any size.
+    pub diagram: Option<Figure>,
 }
 
 /// Where an image comes from.
@@ -77,10 +87,17 @@ pub fn percent_decoded(path: &str) -> String {
 
 type Tokens = Arc<Vec<(Range<usize>, Token)>>;
 
+/// A figure, its colors, and its scale in hundredths.
+type FigureKey = (Figure, Palette, u32);
+pub type Figures = Background<FigureKey, Drawn>;
+type Draw = Arc<dyn Fn(&FigureKey) -> Result<Drawn, String> + Send + Sync>;
+
 /// Pictures and code colors, prepared in the background and cached.
 pub struct Media {
     parts: Parts,
-    figures: Background<(Figure, Palette, u32), Drawn>,
+    figures: Figures,
+    draw: Draw,
+    notify: Notify,
     images: Background<ImageLocation, Drawn>,
     code: Background<(String, String), Tokens>,
     last_code: Option<(String, String, Tokens)>,
@@ -97,28 +114,32 @@ impl Media {
     pub fn new(parts: Parts, svg: SvgRenderer, palette: Palette, notify: Notify) -> Self {
         let (figures, highlighter) = (parts.figures.clone(), parts.highlighter.clone());
         let renderer = svg.clone();
-        let draw = move |(figure, palette, scale): &(Figure, Palette, u32)| {
+        let draw: Draw = Arc::new(move |(figure, palette, scale): &FigureKey| {
             let svg = figures.render(figure, palette)?;
             let parsed =
                 renderer.parse_svg(svg.markup.as_bytes()).map_err(|error| error.to_string())?;
             let image = renderer
                 .render_parsed(&parsed, *scale as f32 / 100.0)
                 .map_err(|error| error.to_string())?;
-            Ok(Drawn { image, width: svg.width, height: svg.height, depth: svg.depth })
-        };
+            let (width, height, depth) = (svg.width, svg.height, svg.depth);
+            Ok(Drawn { image, width, height, natural_width: width, depth })
+        });
+        let work = draw.clone();
         let highlight = move |(language, code): &(String, String)| {
             Ok(Arc::new(highlighter.highlight(language, code)))
         };
         Self {
             parts,
-            figures: Background::new(draw, WORKERS, FIGURE_TIMEOUT, notify.clone()),
+            figures: Background::new(move |key| work(key), WORKERS, FIGURE_TIMEOUT, notify.clone()),
+            draw,
             images: Background::new(
                 move |location| load_image(location, &svg),
                 WORKERS,
                 IMAGE_TIMEOUT,
                 notify.clone(),
             ),
-            code: Background::new(highlight, WORKERS, FIGURE_TIMEOUT, notify),
+            code: Background::new(highlight, WORKERS, FIGURE_TIMEOUT, notify.clone()),
+            notify,
             last_code: None,
             last_diagram: None,
             palette,
@@ -147,6 +168,12 @@ impl Media {
         }
     }
 
+    /// A separate cache for large figures, so their memory can be freed.
+    pub fn large_figures(&self) -> Figures {
+        let work = self.draw.clone();
+        Background::new(move |key| work(key), 1, FIGURE_TIMEOUT, self.notify.clone())
+    }
+
     /// An image, or `None` if it's remote and those are turned off.
     pub fn image(&mut self, location: &ImageLocation) -> Option<State<Drawn>> {
         let blocked = matches!(location, ImageLocation::Remote(_)) && !self.load_remote_images;
@@ -156,6 +183,10 @@ impl Media {
         let state = self.images.get(location);
         self.was_pending |= matches!(state, State::Pending);
         Some(state)
+    }
+
+    pub fn languages(&self) -> Vec<Language> {
+        self.parts.highlighter.languages()
     }
 
     pub fn tokens(&mut self, language: &str, code: &str) -> Tokens {
@@ -220,7 +251,8 @@ fn decode(bytes: &[u8], svg: &SvgRenderer) -> Result<Drawn, String> {
         let size = image.size(0);
         // The renderer draws at twice the size to keep edges smooth.
         let half = |side: gpui::DevicePixels| i32::from(side) as f32 / 2.0;
-        return Ok(Drawn { width: half(size.width), height: half(size.height), depth: 0.0, image });
+        let (width, height) = (half(size.width), half(size.height));
+        return Ok(Drawn { image, width, height, natural_width: width, depth: 0.0 });
     }
     let reader = ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
@@ -237,7 +269,7 @@ fn decode(bytes: &[u8], svg: &SvgRenderer) -> Result<Drawn, String> {
         pixel.swap(0, 2);
     }
     let image = Arc::new(RenderImage::new(smallvec![Frame::new(pixels)]));
-    Ok(Drawn { image, width, height, depth: 0.0 })
+    Ok(Drawn { image, width, height, natural_width: width, depth: 0.0 })
 }
 
 #[cfg(test)]

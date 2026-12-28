@@ -407,3 +407,47 @@ fn deleting_at_a_cell_border_only_moves_the_caret() {
     assert_eq!(run(&table.replace("b", "¦b"), &back).unwrap(), table.replace("a |", "a¦ |"));
     assert_eq!(run(&table.replace("a", "a¦"), &forward).unwrap(), table.replace("b", "¦b"));
 }
+
+/// Sets the language of the caret's block.
+fn language(marked: &str, name: &str) -> Option<String> {
+    let name = name.to_owned();
+    run(marked, &move |document, view| {
+        let index = view.block_at(document.selection().head);
+        editing::set_language(document, view, index, &name)
+    })
+}
+
+#[test]
+fn choosing_a_language_adds_or_replaces_its_name() {
+    assert_eq!(language("```\na¦\n```", "rust").unwrap(), "```rust\na¦\n```");
+    assert_eq!(language("~~~~ js\na¦\n~~~~", "rust").unwrap(), "~~~~ rust\na¦\n~~~~");
+}
+
+#[test]
+fn choosing_a_language_keeps_the_rest_of_the_line() {
+    let marked = "```js title=\"a\"\r\na¦\r\n```";
+    assert_eq!(language(marked, "rust").unwrap(), "```rust title=\"a\"\r\na¦\r\n```");
+}
+
+#[test]
+fn plain_text_removes_the_name() {
+    assert_eq!(language("``` js\na¦\n```", "").unwrap(), "```\na¦\n```");
+}
+
+#[test]
+fn plain_text_does_not_turn_other_words_into_the_language() {
+    let marked = "```js title=a\na¦\n```";
+    assert_eq!(language(marked, "").unwrap(), "```text title=a\na¦\n```");
+}
+
+#[test]
+fn a_code_block_in_a_quoted_list_can_change_its_language() {
+    let marked = "> - ```js\n>   a¦\n>   ```";
+    assert_eq!(language(marked, "rust").unwrap(), "> - ```rust\n>   a¦\n>   ```");
+}
+
+#[test]
+fn code_without_fences_has_no_place_for_a_language() {
+    assert_eq!(language("    a = \"```js\"¦", "rust"), None);
+    assert_eq!(language("a¦", "rust"), None);
+}

@@ -8,15 +8,15 @@ use std::{
 };
 
 use gpui::{
-    App, AsyncWindowContext, Context, Entity, ExternalPaths, FocusHandle, Focusable, Global,
-    PathPromptOptions, Pixels, Point, PromptLevel, SharedString, Subscription, Task, WeakEntity,
-    Window, prelude::*,
+    App, AsyncWindowContext, Bounds, Context, Entity, ExternalPaths, FocusHandle, Focusable,
+    Global, PathPromptOptions, Pixels, Point, PromptLevel, SharedString, Subscription, Task,
+    WeakEntity, Window, prelude::*, px,
 };
 use plainleaf_app::{
     files::{FileError, is_markdown},
     find::Query,
     outline::{Heading, outline},
-    session::Session,
+    session::{Closed, Session},
     settings::{Layout, Settings},
     statistics::Statistics,
     theme,
@@ -28,13 +28,17 @@ use crate::{
     editor::{Editor, EditorEvent},
     field::{Field, FieldChanged},
     keys::*,
-    media::percent_decoded,
+    media::{Picture, percent_decoded},
     sidebar::Sidebar,
     store::Store,
+    viewer::{CloseViewer, Viewer},
 };
 
 /// How long to wait for typing to pause before counting words.
 const PAUSE: Duration = Duration::from_millis(150);
+
+/// How many closed tabs can be reopened.
+const CLOSED_TABS: usize = 20;
 
 /// Facts about a document that are worked out in the background.
 #[derive(Clone, Debug, Default)]
@@ -52,6 +56,12 @@ pub struct Tab {
     revision: Option<u64>,
     counting: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// A picture that covers the text.
+pub struct OpenViewer {
+    pub view: Entity<Viewer>,
+    _subscriptions: [Subscription; 2],
 }
 
 pub struct FindBar {
@@ -72,11 +82,18 @@ pub struct Workspace {
     pub active: usize,
     pub layout: Layout,
     pub sidebar: Sidebar,
+    /// Closed tabs and the places they had, oldest first.
+    closed: Vec<(usize, Closed)>,
+    pub viewer: Option<OpenViewer>,
     pub find: Option<FindBar>,
     pub notice: Option<SharedString>,
     pub shows_menu: bool,
     /// Where the mouse went down on the empty part of the top bar.
     pub grabbed_at: Option<Point<Pixels>>,
+    /// Where the editors are in the window.
+    pub views: Bounds<Pixels>,
+    /// Whether the divider of the split view is being dragged.
+    pub is_resizing: bool,
     pub focus: FocusHandle,
     title: String,
     _subscriptions: Vec<Subscription>,
@@ -119,10 +136,14 @@ impl Workspace {
             active: 0,
             layout: settings.layout,
             sidebar: Sidebar::default(),
+            closed: vec![],
+            viewer: None,
             find: None,
             notice: None,
             shows_menu: false,
             grabbed_at: None,
+            views: Bounds::default(),
+            is_resizing: false,
             focus: cx.focus_handle(),
             title: String::new(),
             _subscriptions: subscriptions,
@@ -220,6 +241,7 @@ impl Workspace {
 
     pub fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.active = index;
+        self.viewer = None;
         if let Some(find) = &mut self.find {
             find.revision = None;
         }
@@ -258,6 +280,14 @@ impl Workspace {
         let Some(index) = self.tabs.iter().position(|tab| tab.session == *session) else {
             return;
         };
+        let is_elsewhere = self.is_elsewhere(session, cx);
+        // Work that another window shows isn't given up.
+        let closed = session.read(cx).closed();
+        if let Some(closed) = closed.filter(|closed| !is_elsewhere || !closed.has_unsaved_work()) {
+            self.closed.push((index, closed));
+            let extra = self.closed.len().saturating_sub(CLOSED_TABS);
+            self.closed.drain(..extra);
+        }
         self.tabs.remove(index);
         if self.tabs.is_empty() {
             self.active = 0;
@@ -270,6 +300,54 @@ impl Workspace {
         self.activate(self.active, window, cx);
     }
 
+    /// Brings back the tab that was closed last.
+    fn reopen_tab(&mut self, _: &ReopenTab, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((place, closed)) = self.closed.pop() else { return };
+        let title = closed.path().and_then(Path::file_name).unwrap_or_default().to_owned();
+        let session = match self.store.update(cx, |store, cx| store.reopen(closed, cx)) {
+            Ok(session) => session,
+            Err(error) => {
+                let title = title.to_string_lossy();
+                self.say(format!("Could not reopen “{title}”: {}", explain(&error)), cx);
+                return;
+            }
+        };
+        let is_shown = self.tabs.iter().any(|tab| tab.session == session);
+        self.add_tab(session.clone(), window, cx);
+        if !is_shown {
+            self.move_tab(self.active, place, cx);
+        }
+        let selection = session.read(cx).buffer.document().selection();
+        // This also scrolls to the caret.
+        self.main_editor().clone().update(cx, |editor, cx| editor.select(selection, window, cx));
+    }
+
+    /// Moves a tab to another place. The same document stays on screen.
+    pub fn move_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        if from >= self.tabs.len() {
+            return;
+        }
+        let to = to.min(self.tabs.len() - 1);
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active = match self.active {
+            active if active == from => to,
+            active if from < active && active <= to => active - 1,
+            active if to <= active && active < from => active + 1,
+            active => active,
+        };
+        cx.notify();
+    }
+
+    /// Whether another window shows this document.
+    fn is_elsewhere(&self, session: &Entity<Session>, cx: &Context<Self>) -> bool {
+        let this = cx.entity();
+        workspaces(cx)
+            .into_iter()
+            .filter(|other| *other != this)
+            .any(|other| other.read(cx).tabs.iter().any(|tab| tab.session == *session))
+    }
+
     /// Asks what to do with unsaved work that no other window shows.
     /// Resolves to whether closing may go on.
     pub fn confirm_close(
@@ -278,14 +356,8 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Task<bool> {
-        let this = cx.entity();
-        let is_elsewhere = |session: &Entity<Session>| {
-            workspaces(cx)
-                .into_iter()
-                .filter(|other| *other != this)
-                .any(|other| other.read(cx).tabs.iter().any(|tab| tab.session == *session))
-        };
-        let sessions = sessions.into_iter().filter(|session| !is_elsewhere(session)).collect();
+        let sessions =
+            sessions.into_iter().filter(|session| !self.is_elsewhere(session, cx)).collect();
         self.settle(sessions, window, cx)
     }
 
@@ -668,6 +740,7 @@ impl Workspace {
     ) {
         match event {
             EditorEvent::OpenLink(link) => self.open_link(link, window, cx),
+            EditorEvent::ShowPicture(picture) => self.show_picture(editor, picture, window, cx),
             EditorEvent::Scrolled if self.layout == Layout::Split => {
                 let tab = self.tab();
                 let other = if *editor == tab.source {
@@ -796,6 +869,36 @@ impl Workspace {
             query.select_all_text(cx);
         });
         query.focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    /// Shows a picture over the text until it's closed or loses the focus.
+    fn show_picture(
+        &mut self,
+        editor: &Entity<Editor>,
+        picture: &Picture,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let media = self.store.read(cx).media.clone();
+        let view = cx.new(|cx| Viewer::new(picture.clone(), media, cx));
+        let focus = view.focus_handle(cx);
+        focus.focus(window, cx);
+        let editor = editor.read(cx).focus.clone();
+        let closed =
+            cx.subscribe_in(&view, window, move |workspace, _, _: &CloseViewer, window, cx| {
+                editor.focus(window, cx);
+                workspace.viewer = None;
+                cx.notify();
+            });
+        let left = cx.on_focus_out(&focus.clone(), window, move |workspace, _, window, cx| {
+            // The focus also goes out when another window becomes active.
+            if !focus.is_focused(window) {
+                workspace.viewer = None;
+                cx.notify();
+            }
+        });
+        self.viewer = Some(OpenViewer { view, _subscriptions: [closed, left] });
         cx.notify();
     }
 
@@ -972,6 +1075,27 @@ impl Workspace {
         self.activate(self.active, window, cx);
     }
 
+    /// Moves the divider of the split view. The choice is kept once the drag
+    /// ends.
+    pub fn drag_divider(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let share = (x - self.views.left()) / self.views.size.width.max(px(1.0));
+        self.store.update(cx, |store, cx| {
+            store.settings.set_split((share.max(0.0) * 1000.0).round() as u32);
+            cx.notify();
+        });
+    }
+
+    pub fn drop_divider(&mut self, cx: &mut Context<Self>) {
+        self.is_resizing = false;
+        self.change_settings(cx, |_| {});
+        cx.notify();
+    }
+
+    /// Makes both halves of the split view equal.
+    pub fn center_divider(&mut self, cx: &mut Context<Self>) {
+        self.change_settings(cx, |settings| settings.set_split(500));
+    }
+
     fn set_text_size(&self, size: u32, cx: &mut Context<Self>) {
         self.change_settings(cx, |settings| settings.set_text_size(size));
         let size = self.settings(cx).text_size as f32;
@@ -1075,6 +1199,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|workspace, _: &CloseTab, window, cx| {
                 workspace.close_tab(workspace.active, window, cx);
             }))
+            .on_action(cx.listener(Self::reopen_tab))
             .on_action(cx.listener(|workspace, _: &NextTab, window, cx| {
                 workspace.step_tab(1, window, cx);
             }))

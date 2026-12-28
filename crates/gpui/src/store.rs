@@ -11,10 +11,11 @@ use futures::{StreamExt, channel::mpsc};
 use gpui::{App, AppContext, Context, Entity, Global, WeakEntity, WindowAppearance};
 use plainleaf_app::{
     background::Notify,
+    buffer::ParserFactory,
     files::FileError,
     parts::Parts,
     recovery::{Draft, DraftKeeper, Recovery},
-    session::Session,
+    session::{Closed, Session},
     settings::{Appearance, Settings},
     theme,
 };
@@ -116,27 +117,39 @@ impl Store {
         path: &Path,
         cx: &mut Context<Self>,
     ) -> Result<Entity<Session>, FileError> {
+        if let Some(session) = self.find(path, cx) {
+            return Ok(session);
+        }
+        let session =
+            self.try_add(cx, |id, parser, notify| Session::open(id, path, parser, notify))?;
+        self.remember(path, cx);
+        Ok(session)
+    }
+
+    /// Brings back a closed document. If its file is open again, unsaved work
+    /// becomes an untitled document.
+    pub fn reopen(
+        &mut self,
+        closed: Closed,
+        cx: &mut Context<Self>,
+    ) -> Result<Entity<Session>, FileError> {
+        let open = closed.path().and_then(|path| self.find(path, cx));
+        let closed = match open {
+            Some(session) if !closed.has_unsaved_work() => return Ok(session),
+            Some(_) => closed.without_file(),
+            None => closed,
+        };
+        self.try_add(cx, |id, parser, notify| Session::reopen(id, closed, parser, notify))
+    }
+
+    /// The open document that belongs to a file.
+    fn find(&mut self, path: &Path, cx: &App) -> Option<Entity<Session>> {
         let wanted = path.canonicalize();
         let same = |open: &Path| match &wanted {
             Ok(wanted) => open.canonicalize().is_ok_and(|open| open == *wanted),
             Err(_) => open == path,
         };
-        let open = self.sessions(cx).into_iter().find(|s| s.read(cx).path().is_some_and(same));
-        if let Some(session) = open {
-            return Ok(session);
-        }
-        let id = self.new_id();
-        let parser = self.parts.parser.clone();
-        // The entity needs a notifier first, so the file is opened without
-        // one to find out whether that works.
-        let session = Session::open(id, path, parser, Arc::new(|| {}))?;
-        let session = self.add(cx, |notify| {
-            let mut session = session;
-            session.buffer.set_notify(notify);
-            session
-        });
-        self.remember(path, cx);
-        Ok(session)
+        self.sessions(cx).into_iter().find(|s| s.read(cx).path().is_some_and(same))
     }
 
     /// Reopens the unsaved work of a run that ended unexpectedly.
@@ -218,6 +231,21 @@ impl Store {
     fn new_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id - 1
+    }
+
+    /// Adds a document if it can be created.
+    fn try_add(
+        &mut self,
+        cx: &mut Context<Self>,
+        create: impl FnOnce(u64, ParserFactory, Notify) -> Result<Session, FileError>,
+    ) -> Result<Entity<Session>, FileError> {
+        let id = self.new_id();
+        // The notifier needs the entity, which can't exist before this works.
+        let mut session = create(id, self.parts.parser.clone(), Arc::new(|| {}))?;
+        Ok(self.add(cx, |notify| {
+            session.buffer.set_notify(notify);
+            session
+        }))
     }
 
     fn add(

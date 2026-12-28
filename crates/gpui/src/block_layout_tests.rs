@@ -112,10 +112,10 @@ fn a_task_can_be_clicked(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_code_card_can_be_copied(cx: &mut TestAppContext) {
+fn a_code_card_offers_languages_and_can_be_copied(cx: &mut TestAppContext) {
     let layout = visual(cx, "```rust\nlet a = 1;\n```");
     let controls: Vec<_> = layout.controls.iter().map(|(_, control)| *control).collect();
-    assert_eq!(controls, [Control::Copy]);
+    assert_eq!(controls, [Control::Language, Control::Copy]);
 }
 
 #[gpui::test]
@@ -194,4 +194,11 @@ fn a_piece_ends_after_a_space() {
 fn a_piece_without_spaces_never_splits_a_character() {
     // Each family takes 18 bytes, and 56 of them fit in 1024.
     assert_eq!(piece_end(&"👩‍👩‍👧".repeat(100), 0), 56 * 18);
+}
+
+#[gpui::test]
+fn code_without_fences_offers_no_languages(cx: &mut TestAppContext) {
+    let layout = visual(cx, "    let a;\n");
+    let controls: Vec<_> = layout.controls.iter().map(|(_, control)| *control).collect();
+    assert_eq!(controls, [Control::Copy]);
 }

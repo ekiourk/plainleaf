@@ -15,7 +15,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
     colors::{callout_color, color, faded, token_color},
-    media::{Drawn, ImageLocation, Media},
+    media::{Drawn, ImageLocation, Media, Picture},
     wrap::wrap,
 };
 
@@ -107,6 +107,8 @@ pub enum Control {
         checked: bool,
     },
     Copy,
+    /// Offers other languages for a code block.
+    Language,
     /// Opens or closes a section.
     Section,
 }
@@ -119,7 +121,7 @@ pub struct BlockLayout {
     pub controls: Vec<(Bounds<Pixels>, Control)>,
     /// Text that isn't part of the document, such as list markers.
     labels: Vec<(Point<Pixels>, f32, ShapedLine)>,
-    pictures: Vec<(Bounds<Pixels>, Drawn)>,
+    pictures: Vec<(Bounds<Pixels>, Drawn, Figure)>,
     boxes: Vec<TextBox>,
 }
 
@@ -196,6 +198,29 @@ impl BlockLayout {
 
     /// The link under a point in the block.
     pub fn link_at(&self, position: Point<Pixels>) -> Option<SharedString> {
+        let (_, run) = self.piece_at(position)?;
+        run.style.link.as_deref().map(SharedString::from)
+    }
+
+    /// The image or diagram at a point. Math isn't a picture to look at.
+    pub fn picture_at(&self, position: Point<Pixels>) -> Option<Picture> {
+        let mut blocks = self.pictures.iter();
+        if let Some((_, drawn, figure)) = blocks.find(|(area, ..)| area.contains(&position)) {
+            let is_diagram = matches!(figure, Figure::Diagram { .. });
+            return is_diagram
+                .then(|| Picture { drawn: drawn.clone(), diagram: Some(figure.clone()) });
+        }
+        let (piece, run) = self.piece_at(position)?;
+        match (&piece.content, &run.kind) {
+            (Content::Picture(drawn), RunKind::Object(Object::Image { .. })) => {
+                Some(Picture { drawn: drawn.clone(), diagram: None })
+            }
+            _ => None,
+        }
+    }
+
+    /// What is painted at a point, and the run it belongs to.
+    fn piece_at(&self, position: Point<Pixels>) -> Option<(&Piece, &Run)> {
         self.boxes.iter().find_map(|text| {
             let at = position - text.origin;
             let (x, y) = (f32::from(at.x), f32::from(at.y));
@@ -207,8 +232,21 @@ impl BlockLayout {
                 Content::Picture(_) => piece.shown.start,
             };
             let run = text.projection.runs.iter().find(|run| run.range.contains(&shown))?;
-            run.style.link.as_deref().map(SharedString::from)
+            Some((piece, run))
         })
+    }
+
+    #[cfg(test)]
+    pub fn picture_areas(&self) -> Vec<Bounds<Pixels>> {
+        let blocks = self.pictures.iter().map(|(area, ..)| *area);
+        let lines = self.placed_lines().flat_map(|placed| {
+            let left = f32::from(placed.text.origin.x) + placed.line.left;
+            let pieces = placed.line.pieces.iter();
+            let pictures = pieces.filter(|piece| matches!(piece.content, Content::Picture(_)));
+            let (top, height) = (placed.top, placed.line.height);
+            pictures.map(move |piece| bounds(left + piece.x, top, piece.width, height))
+        });
+        blocks.chain(lines).collect()
     }
 
     /// The offset one visual line above or below, or `None` if that's
@@ -305,7 +343,7 @@ impl BlockLayout {
         window: &mut Window,
         cx: &mut gpui::App,
     ) {
-        for (bounds, drawn) in &self.pictures {
+        for (bounds, drawn, _) in &self.pictures {
             paint_picture(Bounds::new(origin + bounds.origin, bounds.size), drawn, window);
         }
         for (position, height, label) in &self.labels {
@@ -794,7 +832,18 @@ impl Builder<'_> {
         let small =
             Look { size: input.text_size * 0.78, color: self.palette.muted, ..self.text_look() };
         if let Some(title) = title {
-            let label = self.label(title, small);
+            // Only fences have room for the name of a language.
+            let is_fenced = |range: &Range<usize>| input.source[..range.start].contains('\n');
+            let can_choose = input.view == ViewKind::Visual
+                && code.is_some()
+                && matches!(&input.block.kind, BlockKind::Code { body, .. } if is_fenced(body));
+            let title = if can_choose { format!("{title} ▾") } else { title.to_owned() };
+            let label = self.label(&title, small);
+            if can_choose {
+                let x = left + CARD_PADDING - 8.0;
+                let area = bounds(x, 4.0, f32::from(label.width) + 16.0, header);
+                self.layout.controls.push((area, Control::Language));
+            }
             self.layout.labels.push((point(px(left + CARD_PADDING), px(4.0)), header, label));
         }
         if can_copy {
@@ -828,7 +877,7 @@ impl Builder<'_> {
             let fit = (width / (drawn.width * scale)).min(1.0) * scale;
             let (figure_width, height) = (drawn.width * fit, drawn.height * fit);
             let area = bounds(left + (width - figure_width) / 2.0, top + 8.0, figure_width, height);
-            self.layout.pictures.push((area, drawn));
+            self.layout.pictures.push((area, drawn, figure));
             top += height + 16.0;
         } else if let State::Failed(reason) = &state {
             let look = Look {

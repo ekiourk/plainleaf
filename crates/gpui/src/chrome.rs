@@ -1,9 +1,12 @@
 //! Everything around the text: tabs, toolbars, sidebars and the status bar.
 
+use std::cmp::Ordering;
+
 use gpui::{
-    Action, AnyElement, App, Context, Div, ElementId, FontWeight, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Role, SharedString, Stateful, Toggled, Window, WindowButton, anchored,
-    deferred, div, point, prelude::*, px, svg, uniform_list,
+    Action, AnyElement, App, ClickEvent, Context, Div, ElementId, EntityId, FontWeight,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Role, SharedString, Stateful, Toggled, Window,
+    WindowButton, anchored, canvas, deferred, div, point, prelude::*, px, relative, svg,
+    uniform_list,
 };
 use plainleaf_app::{
     editing::Snippet,
@@ -38,12 +41,28 @@ impl Workspace {
         let pane =
             |editor: &gpui::Entity<Editor>| div().flex_1().min_w_0().h_full().child(editor.clone());
         let views = match self.layout {
-            Layout::Split => div()
-                .child(pane(&tab.source))
-                .child(pane(&tab.preview).border_l_1().border_color(color(palette.border))),
+            Layout::Split => {
+                let share = relative(settings.split as f32 / 1000.0);
+                let source = div().flex_none().w(share).h_full().child(tab.source.clone());
+                let line = color(palette.border);
+                div()
+                    .child(source)
+                    .child(pane(&tab.preview).border_l_1().border_color(line))
+                    .child(divider(cx).left(share))
+            }
             _ => div().child(pane(self.main_editor())),
         };
+        let this = cx.weak_entity();
+        let measure = canvas(
+            move |bounds, _, cx| {
+                // The window is gone if this fails.
+                let _ = this.update(cx, |workspace, _| workspace.views = bounds);
+            },
+            |_, (), _, _| {},
+        );
+        let views = views.relative().child(measure.absolute().size_full());
         let content = div()
+            .relative()
             .flex()
             .flex_col()
             .font_family(TEXT_FONT)
@@ -58,6 +77,7 @@ impl Workspace {
             .children(self.render_notice(&palette, cx))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -65,9 +85,11 @@ impl Workspace {
                         body.child(self.render_folder(&palette, cx))
                     })
                     .child(views.flex_1().min_w_0().h_full().flex())
-                    .when(shows_outline, |body| body.child(self.render_outline(&palette, cx))),
+                    .when(shows_outline, |body| body.child(self.render_outline(&palette, cx)))
+                    .children(self.viewer.as_ref().map(|viewer| viewer.view.clone())),
             )
-            .child(self.render_status(&palette, cx));
+            .child(self.render_status(&palette, cx))
+            .when(self.is_resizing, |window| window.child(resize_area(cx)));
         frame::around(content, &palette, window)
     }
 
@@ -171,14 +193,27 @@ impl Workspace {
     }
 
     fn render_tabs(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity_id();
+        let last = self.tabs.len() - 1;
+        let move_to = |index| {
+            cx.listener(move |workspace, dragged: &DraggedTab, _, cx| {
+                if dragged.workspace == cx.entity_id() {
+                    workspace.move_tab(dragged.index, index, cx);
+                }
+            })
+        };
+        let drop_at_end = move_to(last);
         let tabs = self.tabs.iter().enumerate().map(|(index, tab)| {
             let session = tab.session.read(cx);
             let title = SharedString::from(session.title());
             let is_dirty = session.is_dirty();
             let is_active = index == self.active;
             let label = if is_dirty { format!("{title}, unsaved") } else { title.to_string() };
+            let dragged = DraggedTab { workspace: this, index, title: title.clone() };
+            let (accent, tip) = (color(palette.accent), palette.clone());
             div()
                 .id(("tab", index))
+                .debug_selector(|| format!("tab-{index}"))
                 .role(Role::Tab)
                 .aria_label(label)
                 .aria_selected(is_active)
@@ -213,6 +248,26 @@ impl Workspace {
                 .on_click(cx.listener(move |workspace, _, window, cx| {
                     workspace.activate(index, window, cx);
                 }))
+                .on_aux_click(cx.listener(move |workspace, event: &ClickEvent, window, cx| {
+                    if event.is_middle_click() {
+                        workspace.close_tab(index, window, cx);
+                    }
+                }))
+                .on_drag(dragged, move |dragged, _, _, cx| {
+                    let (text, palette) = (dragged.title.clone(), tip.clone());
+                    cx.new(|_| Tip { text, palette })
+                })
+                // A line shows on which side the tab will land.
+                .drag_over::<DraggedTab>(move |tab, dragged, _, _| {
+                    let tab = tab.border_color(accent);
+                    match dragged.index.cmp(&index) {
+                        _ if dragged.workspace != this => tab,
+                        Ordering::Less => tab.border_r_2(),
+                        Ordering::Greater => tab.border_l_2(),
+                        Ordering::Equal => tab,
+                    }
+                })
+                .on_drop(move_to(index))
         });
         div()
             .id("tabs")
@@ -225,6 +280,7 @@ impl Workspace {
             .px_1()
             .overflow_x_scroll()
             .children(tabs)
+            .on_drop(drop_at_end)
             .child(icon_button("plus", "New document", palette).on_click(act(NewTab)))
     }
 
@@ -240,6 +296,7 @@ impl Workspace {
         let mut items: Vec<MenuRow> = vec![
             ("New window".into(), "Shift+N", Some(Box::new(NewWindow))),
             ("Open folder…".into(), "Shift+O", Some(Box::new(OpenFolder))),
+            ("Reopen closed tab".into(), "Shift+T", Some(Box::new(ReopenTab))),
             ("Save as…".into(), "Shift+S", Some(Box::new(SaveAs))),
             ("Export as HTML…".into(), "Shift+E", Some(Box::new(ExportHtml))),
             line(),
@@ -633,6 +690,69 @@ impl Workspace {
 
 /// A name, a key, and what to do. Without an action it's a line.
 type MenuRow = (String, &'static str, Option<Box<dyn Action>>);
+
+/// The edge between the halves of the split view.
+fn divider(cx: &mut Context<Workspace>) -> Stateful<Div> {
+    let wide = px(9.0);
+    div()
+        .id("divider")
+        .debug_selector(|| "divider".into())
+        .absolute()
+        .ml(-wide / 2.0)
+        .w(wide)
+        .h_full()
+        .occlude()
+        .cursor_col_resize()
+        .on_mouse_down(MouseButton::Left, cx.listener(grab_divider))
+}
+
+fn grab_divider(
+    workspace: &mut Workspace,
+    event: &MouseDownEvent,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    window.prevent_default();
+    cx.stop_propagation();
+    if event.click_count == 2 {
+        workspace.is_resizing = false;
+        workspace.center_divider(cx);
+    } else {
+        workspace.is_resizing = true;
+    }
+    cx.notify();
+}
+
+/// Covers the window during a resize, so nothing else reacts to the mouse.
+fn resize_area(cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
+    div()
+        .id("resize")
+        .absolute()
+        .size_full()
+        .occlude()
+        .cursor_col_resize()
+        // The second press of a double click can come before this is gone.
+        .on_mouse_down(MouseButton::Left, cx.listener(grab_divider))
+        .on_mouse_move(cx.listener(|workspace, event: &MouseMoveEvent, _, cx| {
+            if event.pressed_button == Some(MouseButton::Left) {
+                workspace.drag_divider(event.position.x, cx);
+            } else {
+                // The button was released outside the window.
+                workspace.drop_divider(cx);
+            }
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|workspace, _, _, cx| workspace.drop_divider(cx)),
+        )
+}
+
+/// A tab on its way to another place.
+struct DraggedTab {
+    workspace: EntityId,
+    index: usize,
+    title: SharedString,
+}
 
 /// Runs an action where the keyboard focus is.
 fn act(action: impl Action) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {

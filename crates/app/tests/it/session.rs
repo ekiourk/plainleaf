@@ -2,10 +2,11 @@ use std::{fs, path::PathBuf, sync::Arc};
 
 use plainleaf_app::{
     buffer::ParserFactory,
+    files::FileError,
     recovery::{Draft, DraftKeeper, Recovery},
     session::Session,
 };
-use plainleaf_core::EditKind;
+use plainleaf_core::{EditKind, Selection};
 use plainleaf_markdown::MarkdownParser;
 use tempfile::TempDir;
 
@@ -123,4 +124,66 @@ fn drafts_are_written_and_removed_in_order() {
     keeper.keep(2, draft.clone());
     keeper.finish();
     assert_eq!(recovery.drafts(), [(2, draft)]);
+}
+
+fn reopened(session: &Session) -> Session {
+    let closed = session.closed().expect("something to bring back");
+    Session::reopen(2, closed, parser(), Arc::new(|| {})).unwrap()
+}
+
+fn text(session: &Session) -> &str {
+    session.buffer.document().text().as_str()
+}
+
+#[test]
+fn an_empty_untitled_document_leaves_nothing_to_reopen() {
+    assert!(blank().closed().is_none());
+}
+
+#[test]
+fn a_reopened_document_shows_its_file_as_it_is_now() {
+    let dir = TempDir::new().unwrap();
+    let session = opened(&dir, "old");
+    let closed = session.closed().unwrap();
+    file(&dir, "new");
+    let session = Session::reopen(2, closed, parser(), Arc::new(|| {})).unwrap();
+    assert_eq!(text(&session), "new");
+    assert!(!session.is_dirty());
+}
+
+#[test]
+fn a_reopened_document_keeps_its_caret() {
+    let dir = TempDir::new().unwrap();
+    let mut session = opened(&dir, "one two");
+    session.buffer.edit(|document| document.select(Selection::caret(4)));
+    assert_eq!(reopened(&session).buffer.document().selection(), Selection::caret(4));
+}
+
+#[test]
+fn a_caret_that_no_longer_fits_moves_to_the_nearest_character() {
+    let dir = TempDir::new().unwrap();
+    let mut session = opened(&dir, "abc");
+    session.buffer.edit(|document| document.select(Selection::caret(2)));
+    let closed = session.closed().unwrap();
+    // The accent takes bytes 1 and 2.
+    file(&dir, "aé");
+    let session = Session::reopen(2, closed, parser(), Arc::new(|| {})).unwrap();
+    assert_eq!(session.buffer.document().selection(), Selection::caret(1));
+}
+
+#[test]
+fn work_that_was_given_up_can_be_reopened() {
+    let session = reopened(&typed(blank(), "a"));
+    assert_eq!(text(&session), "a");
+    assert!(session.is_dirty());
+}
+
+#[test]
+fn reopened_work_does_not_overwrite_a_newer_file() {
+    let dir = TempDir::new().unwrap();
+    let session = typed(opened(&dir, "b"), "a");
+    file(&dir, "theirs");
+    let mut session = reopened(&session);
+    assert_eq!(text(&session), "ab");
+    assert!(matches!(session.save(), Err(FileError::ChangedOnDisk)));
 }

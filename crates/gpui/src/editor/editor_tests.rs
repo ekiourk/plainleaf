@@ -438,3 +438,81 @@ fn closing_a_section_takes_the_caret_out_of_it(cx: &mut TestAppContext) {
     assert!(!is_on_screen(&editor, "hidden", cx));
     assert!(shown(&editor, cx).contains("</summary>¦"));
 }
+
+/// Clicks the first control of a kind.
+fn click_control(editor: &Entity<Editor>, wanted: Control, cx: &mut VisualTestContext) {
+    let at = editor.read_with(cx, |editor, _| {
+        editor.placed.iter().find_map(|placed| {
+            let mut controls = placed.layout.controls.iter();
+            let (area, _) = controls.find(|(_, control)| *control == wanted)?;
+            Some(placed.origin + area.center())
+        })
+    });
+    cx.simulate_click(at.expect("the control is on screen"), Modifiers::none());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_language_can_be_chosen_from_the_list(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "¦a\n\n```\nlet b;\n```");
+    click_control(&editor, Control::Language, cx);
+    assert!(cx.debug_bounds("languages").is_some());
+    cx.simulate_input("rus");
+    press("enter", cx);
+    assert_eq!(shown(&editor, cx), "¦a\n\n```rust\nlet b;\n```");
+    assert!(cx.debug_bounds("languages").is_none());
+    // Typing goes to the document again.
+    cx.simulate_input("x");
+    assert_eq!(shown(&editor, cx), "x¦a\n\n```rust\nlet b;\n```");
+}
+
+#[gpui::test]
+fn choosing_a_language_is_one_undo_step(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "¦a\n\n```js\nb\n```");
+    click_control(&editor, Control::Language, cx);
+    cx.simulate_input("rust");
+    press("enter", cx);
+    press("secondary-z", cx);
+    assert_eq!(shown(&editor, cx), "¦a\n\n```js\nb\n```");
+}
+
+#[gpui::test]
+fn the_arrow_keys_move_through_the_languages(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "¦a\n\n```js\nb\n```");
+    click_control(&editor, Control::Language, cx);
+    press("down up", cx);
+    press("enter", cx);
+    // Plain text is the first choice.
+    assert_eq!(shown(&editor, cx), "¦a\n\n```\nb\n```");
+}
+
+#[gpui::test]
+fn escape_closes_the_languages_and_changes_nothing(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "¦a\n\n```js\nb\n```");
+    click_control(&editor, Control::Language, cx);
+    cx.simulate_input("rust");
+    press("escape", cx);
+    assert!(cx.debug_bounds("languages").is_none());
+    assert_eq!(shown(&editor, cx), "¦a\n\n```js\nb\n```");
+    cx.simulate_input("x");
+    assert_eq!(shown(&editor, cx), "x¦a\n\n```js\nb\n```");
+}
+
+#[gpui::test]
+fn a_query_without_matches_changes_nothing(cx: &mut TestAppContext) {
+    let (editor, cx) = visual(cx, "¦a\n\n```js\nb\n```");
+    click_control(&editor, Control::Language, cx);
+    cx.simulate_input("nonsense");
+    press("down enter", cx);
+    assert_eq!(shown(&editor, cx), "¦a\n\n```js\nb\n```");
+}
+
+#[gpui::test]
+fn the_preview_offers_no_languages(cx: &mut TestAppContext) {
+    let (editor, cx) = open(cx, "¦a\n\n```js\nb\n```", ViewKind::Preview);
+    let offers = editor.read_with(cx, |editor, _| {
+        let mut controls = editor.placed.iter().flat_map(|placed| &placed.layout.controls);
+        controls.any(|(_, control)| *control == Control::Language)
+    });
+    assert!(!offers);
+}

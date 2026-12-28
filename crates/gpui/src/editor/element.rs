@@ -135,8 +135,9 @@ impl Element for EditorElement {
 
         let at = window.mouse_position();
         let editor = self.editor.read(cx);
-        let is_pointer = editor.has_section_control(at)
-            || editor.view == ViewKind::Preview && editor.link_at(at).is_some();
+        let is_pointer = editor.control_at(at).is_some()
+            || editor.view == ViewKind::Preview
+                && (editor.link_at(at).is_some() || editor.picture_at(at).is_some());
         let is_bar = at.x >= bounds.right() - px(SCROLLBAR);
         let cursor = match (is_bar, is_pointer) {
             (true, _) => gpui::CursorStyle::Arrow,

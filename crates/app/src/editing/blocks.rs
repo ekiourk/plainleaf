@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use plainleaf_core::{Callout, Document, Selection, Transaction};
+use plainleaf_core::{BlockKind, Callout, DisplayDocument, Document, Selection, Transaction};
 
 use super::prefix::line_ending;
 
@@ -85,6 +85,38 @@ pub fn insert_block(document: &Document, snippet: &Snippet) -> Transaction {
     let block = format!("{before}{}{after}", snippet.template(&selected)).replace('\n', ending);
     let caret = Selection::caret(range.start + block.find('¦').expect("templates mark the caret"));
     Transaction::replace(range, block.replacen('¦', "", 1)).select(caret)
+}
+
+/// Names the language of the code block at `index`. An empty name removes it.
+pub fn set_language(
+    document: &Document,
+    view: &DisplayDocument,
+    index: usize,
+    language: &str,
+) -> Option<Transaction> {
+    let BlockKind::Code { body, .. } = &view.block(index).kind else { return None };
+    let range = view.range(index);
+    let source = document.text().slice(range.clone());
+    let line = source.lines().next()?;
+    let fence = [line.find("```"), line.find("~~~")].into_iter().flatten().min()?;
+    if body.start < line.len() {
+        // Indented code, which can contain anything.
+        return None;
+    }
+    let mark = &line[fence..=fence];
+    let info = line[fence..].trim_start_matches(mark);
+    let end = range.start + line.len();
+    let start = end - info.len();
+    let old = info.trim_start();
+    let old_start = end - old.len();
+    let old_end = old_start + old.find(char::is_whitespace).unwrap_or(old.len());
+    let has_more = !document.text().slice(old_end..end).trim().is_empty();
+    Some(match language {
+        // The next word would become the language.
+        "" if has_more => Transaction::replace(old_start..old_end, "text"),
+        "" => Transaction::replace(start..old_end, ""),
+        _ => Transaction::replace(old_start..old_end, language),
+    })
 }
 
 /// The `/command` being typed at the start of the caret's line.

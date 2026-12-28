@@ -1,6 +1,6 @@
-use std::{ops::Range, sync::LazyLock};
+use std::{collections::HashSet, ops::Range, sync::LazyLock};
 
-use plainleaf_core::{Highlighter, Token};
+use plainleaf_core::{Highlighter, Language, Token};
 use syntect::{
     parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet},
     util::LinesWithEndings,
@@ -10,6 +10,28 @@ use syntect::{
 const LONGEST_LINE: usize = 5_000;
 
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
+
+static LANGUAGES: LazyLock<Vec<Language>> = LazyLock::new(|| {
+    let mut seen = HashSet::new();
+    let mut languages: Vec<_> = SYNTAXES
+        .syntaxes()
+        .iter()
+        .filter(|syntax| !syntax.hidden && syntax.name != "Plain Text")
+        .filter_map(|syntax| {
+            // Names such as “Bourne Again Shell (bash)” can't be a tag.
+            let tags =
+                [syntax.name.to_lowercase()].into_iter().chain(syntax.file_extensions.clone());
+            let is_tag = |tag: &String| {
+                !tag.contains(|c: char| c.is_whitespace() || c == '`') && find(tag).is_some()
+            };
+            let tags: Vec<_> = tags.filter(is_tag).collect();
+            (!tags.is_empty()).then(|| Language { name: syntax.name.clone(), tags })
+        })
+        .collect();
+    languages.sort_by_key(|language| language.name.to_lowercase());
+    languages.retain(|language| seen.insert(language.tags[0].clone()));
+    languages
+});
 
 /// The more specific scope comes first where two could match.
 static SCOPES: LazyLock<Vec<(Scope, Option<Token>)>> = LazyLock::new(|| {
@@ -44,6 +66,10 @@ pub struct SyntectHighlighter;
 impl Highlighter for SyntectHighlighter {
     fn supports(&self, language: &str) -> bool {
         find(language).is_some()
+    }
+
+    fn languages(&self) -> Vec<Language> {
+        LANGUAGES.clone()
     }
 
     fn highlight(&self, language: &str, code: &str) -> Vec<(Range<usize>, Token)> {

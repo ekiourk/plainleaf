@@ -84,10 +84,13 @@ Use Command instead of Ctrl on macOS.
 | --- | --- |
 | Ctrl+1, 2, 3, 4 | Source, Split, Preview, Visual |
 | Ctrl+N, O, S, W | New, open, save, close tab |
+| Ctrl+Shift+T | Reopen the closed tab |
 | Ctrl+F, Ctrl+Alt+F | Find, replace |
 | Ctrl+B, I, E, K | Bold, italic, code, link |
 | Ctrl+Alt+1, 2, 3 | Headings |
 | `/` on an empty line | Insert a block |
+| Ctrl+click in Visual, click in Preview | Open a link, enlarge a picture or diagram |
+| Wheel, or Ctrl+Plus, Minus, 0 | Zoom an enlarged picture |
 
 ## How it is built
 
