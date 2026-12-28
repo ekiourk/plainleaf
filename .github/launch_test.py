@@ -14,7 +14,8 @@ from pathlib import Path
 
 from PIL import Image, ImageGrab
 
-SECONDS = 60
+# GitHub's Intel Macs are very slow right after a build.
+SECONDS = 300
 ENOUGH = 10_000
 
 
@@ -46,14 +47,15 @@ def main():
 
 def watch(process, screenshot):
     """Waits for the picture. Returns what went wrong, if anything did."""
-    end = time.monotonic() + SECONDS
-    while time.monotonic() < end:
+    start = time.monotonic()
+    while time.monotonic() < start + SECONDS:
         time.sleep(1)
         if process.poll() is not None:
             return f"The app quit with code {process.returncode}."
         screen = ImageGrab.grab()
         screen.save(screenshot)
         if magenta(screen) >= ENOUGH:
+            print(f"The document appeared after {time.monotonic() - start:.0f} seconds.")
             time.sleep(2)
             return None if process.poll() is None else "The app quit after drawing."
     explain(process)
@@ -63,9 +65,12 @@ def watch(process, screenshot):
 def explain(process):
     """Shows where a stuck app waits. Only macOS has a tool for that built in."""
     if sys.platform == "darwin":
-        for command in (["sample", str(process.pid), "2", "-mayDie"],
-                        ["system_profiler", "SPDisplaysDataType"]):
-            subprocess.run(command, check=False, timeout=60)
+        for command in (["top", "-l", "2", "-n", "15", "-o", "cpu"],
+                        ["sample", str(process.pid), "2", "-mayDie"]):
+            try:
+                subprocess.run(command, check=False, timeout=60)
+            except subprocess.TimeoutExpired:
+                print(f"{command[0]} took too long.")
 
 
 main()

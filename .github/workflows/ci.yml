@@ -45,6 +45,8 @@ jobs:
           - { os: ubuntu-24.04, name: linux-x64 }
           - { os: macos-26, name: macos-apple-silicon }
           - { os: macos-26-intel, name: macos-intel }
+          # For comparison, until the launch test is reliable on Intel.
+          - { os: macos-15-intel, name: macos-15-intel }
           - { os: windows-2025, name: windows-x64 }
     runs-on: ${{ matrix.os }}
     defaults:
@@ -73,7 +75,7 @@ jobs:
           time osascript -l JavaScript -e 'ObjC.import("AppKit");
             $.NSWorkspace.sharedWorkspace.iconForFile("/usr/bin/true").size.width'
       - name: Launch the app
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: |
           python=python3
           if [ "$RUNNER_OS" = Windows ]; then python=python; fi
