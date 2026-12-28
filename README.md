@@ -14,6 +14,8 @@ A fast, native Markdown editor for Linux, macOS and Windows, written in Rust.
 
 PlainLeaf is young. It is developed and used on Linux. On macOS and Windows,
 automated tests launch the app, but nobody has tried it by hand yet.
+On Intel Macs that covers macOS 15 only: on the macOS 26 test machine the
+window never opened, and we don't know yet if real Macs are affected.
 
 ## Download
 

@@ -14,8 +14,7 @@ from pathlib import Path
 
 from PIL import Image, ImageGrab
 
-# GitHub's Intel Macs are very slow right after a build.
-SECONDS = 300
+SECONDS = 60
 ENOUGH = 10_000
 
 
