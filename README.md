@@ -124,6 +124,9 @@ To check by eye, open [samples/markdown-features.md](samples/markdown-features.m
 
 ## Release
 
+`packaging/pack.sh` puts the built app in an archive, with a menu entry on Linux
+and as an app bundle on macOS.
+
 Set `version` in `Cargo.toml`, run `cargo check`, commit both `Cargo.toml` and
 `Cargo.lock`, then push a tag with the same version, such as `v0.1.0`. If all
 checks pass, GitHub publishes the apps as a pre-release. Then put the new version

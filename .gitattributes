@@ -1,3 +1,4 @@
 # The same bytes on every system.
 * text=auto eol=lf
 *.ttf binary
+*.icns binary

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=PlainLeaf
+GenericName=Markdown Editor
+Comment=Write and read Markdown
+Exec=plainleaf %F
+Icon=plainleaf
+Terminal=false
+Categories=Utility;TextEditor;
+Keywords=markdown;md;notes;text;editor;
+MimeType=text/markdown;
+StartupWMClass=plainleaf

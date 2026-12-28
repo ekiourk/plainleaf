@@ -43,12 +43,12 @@ jobs:
       matrix:
         include:
           # The app needs a system at least as new as the one that builds it.
-          - { os: ubuntu-24.04, name: linux-x64 }
-          - { os: macos-26, name: macos-apple-silicon }
+          - { os: ubuntu-24.04, name: linux-x64, program: target/release/plainleaf, app: bin/plainleaf }
+          - { os: macos-26, name: macos-apple-silicon, program: target/release/plainleaf, app: PlainLeaf.app }
           # On GitHub's macos-26-intel no window opens: macOS never answers
           # AppKit's request for the app's icon.
-          - { os: macos-15-intel, name: macos-intel }
-          - { os: windows-2025, name: windows-x64 }
+          - { os: macos-15-intel, name: macos-intel, program: target/release/plainleaf, app: PlainLeaf.app }
+          - { os: windows-2025, name: windows-x64, program: target/release/plainleaf.exe, app: plainleaf.exe }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -67,6 +67,7 @@ jobs:
           key: ${{ matrix.name }}
           cache-on-failure: true
       - run: cargo build --release --locked -p plainleaf
+      - run: packaging/pack.sh ${{ matrix.name }} ${{ matrix.program }}
       - name: Launch the app
         timeout-minutes: 5
         run: |
@@ -75,8 +76,7 @@ jobs:
           $python -m venv "$RUNNER_TEMP/python"
           PATH="$RUNNER_TEMP/python/bin:$RUNNER_TEMP/python/Scripts:$PATH"
           python -m pip install --quiet pillow
-          app=target/release/plainleaf
-          if [ "$RUNNER_OS" = Windows ]; then app=$app.exe; fi
+          app=plainleaf-${{ matrix.name }}/${{ matrix.app }}
           screen=()
           if [ "$RUNNER_OS" = Linux ]; then screen=(xvfb-run -a -s "-screen 0 1280x900x24"); fi
           ${screen[@]+"${screen[@]}"} python .github/launch_test.py "$app" screenshot.png
@@ -85,23 +85,12 @@ jobs:
         with:
           name: screenshot-${{ matrix.name }}
           path: screenshot.png
-      - name: Pack
-        run: |
-          folder=plainleaf-${{ matrix.name }}
-          mkdir -p "$folder/fonts"
-          cp README.md LICENSE-MIT LICENSE-APACHE "$folder"
-          cp crates/gpui/assets/fonts/*-LICENSE.txt "$folder/fonts"
-          if [ "$RUNNER_OS" = Windows ]; then
-            cp target/release/plainleaf.exe "$folder"
-            7z a "$folder.zip" "$folder"
-          else
-            cp target/release/plainleaf "$folder"
-            tar -czf "$folder.tar.gz" "$folder"
-          fi
       - uses: actions/upload-artifact@v7
         with:
           name: plainleaf-${{ matrix.name }}
-          path: plainleaf-${{ matrix.name }}.*
+          path: |
+            plainleaf-${{ matrix.name }}.tar.gz
+            plainleaf-${{ matrix.name }}.zip
           if-no-files-found: error
 
   release:

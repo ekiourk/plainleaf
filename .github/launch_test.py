@@ -3,7 +3,8 @@
 Usage: launch_test.py <app> <screenshot.png>
 
 The document holds a picture in one bright color. Seeing that color proves that
-the app started, opened a window, read the file and drew it.
+the app started, opened a window, read the file and drew it. A Mac app gets the
+document from the system, as if it was opened in Finder.
 """
 
 import subprocess
@@ -33,10 +34,14 @@ def main():
         Image.new("RGB", (300, 200), (255, 0, 255)).save(Path(folder, "box.png"))
         note = Path(folder, "launch.md")
         note.write_text("# It works\n\n![box](box.png)\n", encoding="utf-8")
-        process = subprocess.Popen([app, note])
+        bundle = app.suffix == ".app"
+        command = ["open", "-W", "-n", "-a", app, note] if bundle else [app, note]
+        process = subprocess.Popen(command)
         try:
             problem = watch(process, screenshot)
         finally:
+            if bundle:
+                subprocess.run(["pkill", "-x", "plainleaf"], check=False)
             process.kill()
             process.wait()
     if problem:
@@ -57,15 +62,15 @@ def watch(process, screenshot):
             print(f"The document appeared after {time.monotonic() - start:.0f} seconds.")
             time.sleep(2)
             return None if process.poll() is None else "The app quit after drawing."
-    explain(process)
+    explain()
     return f"The document didn't appear within {SECONDS} seconds."
 
 
-def explain(process):
+def explain():
     """Shows where a stuck app waits. Only macOS has a tool for that built in."""
     if sys.platform == "darwin":
         for command in (["top", "-l", "2", "-n", "15", "-o", "cpu"],
-                        ["sample", str(process.pid), "2", "-mayDie"]):
+                        ["sample", "plainleaf", "2", "-mayDie"]):
             try:
                 subprocess.run(command, check=False, timeout=60)
             except subprocess.TimeoutExpired:
