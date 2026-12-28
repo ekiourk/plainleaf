@@ -64,6 +64,14 @@ jobs:
           key: ${{ matrix.name }}
           cache-on-failure: true
       - run: cargo build --release --locked -p plainleaf
+      - name: Wait for the icon service
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        # macOS asks it for the app's icon before a window opens. On a fresh
+        # machine the first answer can take longer than the launch test waits.
+        run: |
+          time osascript -l JavaScript -e 'ObjC.import("AppKit");
+            $.NSWorkspace.sharedWorkspace.iconForFile("/usr/bin/true").size.width'
       - name: Launch the app
         timeout-minutes: 5
         run: |
