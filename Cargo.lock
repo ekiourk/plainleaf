@@ -4340,7 +4340,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plainleaf"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "directories",
  "plainleaf-app",
@@ -4352,7 +4352,7 @@ dependencies = [
 
 [[package]]
 name = "plainleaf-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "interprocess",
  "plainleaf-core",
@@ -4368,7 +4368,7 @@ dependencies = [
 
 [[package]]
 name = "plainleaf-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "proptest",
  "unicode-segmentation",
@@ -4376,7 +4376,7 @@ dependencies = [
 
 [[package]]
 name = "plainleaf-gpui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "futures",
@@ -4396,7 +4396,7 @@ dependencies = [
 
 [[package]]
 name = "plainleaf-markdown"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "comrak",
  "entities",
@@ -4406,7 +4406,7 @@ dependencies = [
 
 [[package]]
 name = "plainleaf-render"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ammonia",
  "comrak",
