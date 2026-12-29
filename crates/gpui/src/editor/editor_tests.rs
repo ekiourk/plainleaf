@@ -7,7 +7,7 @@ use plainleaf_markdown::MarkdownParser;
 use plainleaf_render::{Figures, HtmlExporter, SyntectHighlighter};
 
 use super::*;
-use crate::keys;
+use crate::{keys, shortcuts::Shortcuts};
 
 fn parts() -> Parts {
     Parts {
@@ -26,7 +26,7 @@ fn open<'a>(
 ) -> (Entity<Editor>, &'a mut VisualTestContext) {
     let caret = marked.find('¦').expect("the caret is marked");
     let text = marked.replacen('¦', "", 1);
-    cx.update(keys::bind);
+    cx.update(|cx| keys::bind(&Shortcuts::new(&Default::default(), cx), cx));
     let (editor, cx) = cx.add_window_view(|window, cx| {
         let parts = parts();
         let media = cx.new(|cx| {

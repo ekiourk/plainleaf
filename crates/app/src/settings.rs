@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -37,12 +38,16 @@ pub struct Settings {
     pub layout: Layout,
     pub text_size: u32,
     pub load_remote_images: bool,
+    /// Whether Source shows line numbers.
+    pub show_line_numbers: bool,
     pub show_sidebar: bool,
     pub show_outline: bool,
     /// The source's share of the split view, in thousandths.
     pub split: u32,
     pub folder: Option<PathBuf>,
     pub recent_files: Vec<PathBuf>,
+    /// Shortcuts the user changed, by command. An empty one is turned off.
+    pub shortcuts: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -52,11 +57,13 @@ impl Default for Settings {
             layout: Layout::default(),
             text_size: 16,
             load_remote_images: false,
+            show_line_numbers: true,
             show_sidebar: false,
             show_outline: true,
             split: 500,
             folder: None,
             recent_files: vec![],
+            shortcuts: BTreeMap::new(),
         }
     }
 }

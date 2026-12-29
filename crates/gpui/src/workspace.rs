@@ -8,9 +8,9 @@ use std::{
 };
 
 use gpui::{
-    App, AsyncWindowContext, Bounds, Context, Entity, ExternalPaths, FocusHandle, Focusable,
-    Global, PathPromptOptions, Pixels, Point, PromptLevel, SharedString, Subscription, Task,
-    WeakEntity, Window, prelude::*, px,
+    AnyView, App, AsyncWindowContext, Bounds, Context, Entity, EventEmitter, ExternalPaths,
+    FocusHandle, Focusable, Global, PathPromptOptions, Pixels, Point, PromptLevel, SharedString,
+    Subscription, Task, WeakEntity, Window, prelude::*, px,
 };
 use plainleaf_app::{
     files::{FileError, is_markdown},
@@ -29,9 +29,10 @@ use crate::{
     field::{Field, FieldChanged},
     keys::*,
     media::{Picture, percent_decoded},
+    settings_screen::SettingsScreen,
     sidebar::Sidebar,
     store::Store,
-    viewer::{CloseViewer, Viewer},
+    viewer::Viewer,
 };
 
 /// How long to wait for typing to pause before counting words.
@@ -58,11 +59,14 @@ pub struct Tab {
     _subscriptions: Vec<Subscription>,
 }
 
-/// A picture that covers the text.
-pub struct OpenViewer {
-    pub view: Entity<Viewer>,
+/// Something that covers the text, such as an enlarged picture.
+pub struct Cover {
+    pub view: AnyView,
     _subscriptions: [Subscription; 2],
 }
+
+/// The user closed what covers the text.
+pub struct CloseCover;
 
 pub struct FindBar {
     pub query: Entity<Field>,
@@ -84,7 +88,7 @@ pub struct Workspace {
     pub sidebar: Sidebar,
     /// Closed tabs and the places they had, oldest first.
     closed: Vec<(usize, Closed)>,
-    pub viewer: Option<OpenViewer>,
+    pub cover: Option<Cover>,
     pub find: Option<FindBar>,
     pub notice: Option<SharedString>,
     pub shows_menu: bool,
@@ -137,7 +141,7 @@ impl Workspace {
             layout: settings.layout,
             sidebar: Sidebar::default(),
             closed: vec![],
-            viewer: None,
+            cover: None,
             find: None,
             notice: None,
             shows_menu: false,
@@ -241,7 +245,7 @@ impl Workspace {
 
     pub fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.active = index;
-        self.viewer = None;
+        self.cover = None;
         if let Some(find) = &mut self.find {
             find.revision = None;
         }
@@ -872,7 +876,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Shows a picture over the text until it's closed or loses the focus.
     fn show_picture(
         &mut self,
         editor: &Entity<Editor>,
@@ -881,24 +884,49 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let media = self.store.read(cx).media.clone();
-        let view = cx.new(|cx| Viewer::new(picture.clone(), media, cx));
+        let viewer = cx.new(|cx| Viewer::new(picture.clone(), media, cx));
+        self.cover_text(&viewer, editor.read(cx).focus.clone(), window, cx);
+    }
+
+    /// Opens the settings, or closes them if they are open.
+    fn toggle_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.main_editor().read(cx).focus.clone();
+        let is_open = |cover: &Cover| cover.view.clone().downcast::<SettingsScreen>().is_ok();
+        if self.cover.as_ref().is_some_and(is_open) {
+            self.cover = None;
+            editor.focus(window, cx);
+            cx.notify();
+            return;
+        }
+        let screen = cx.new(|cx| SettingsScreen::new(self.store.clone(), cx));
+        self.cover_text(&screen, editor, window, cx);
+    }
+
+    /// Shows a view over the text until it's closed or loses the focus. Then
+    /// `back` gets the focus.
+    fn cover_text<V: Render + Focusable + EventEmitter<CloseCover>>(
+        &mut self,
+        view: &Entity<V>,
+        back: FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let focus = view.focus_handle(cx);
         focus.focus(window, cx);
-        let editor = editor.read(cx).focus.clone();
         let closed =
-            cx.subscribe_in(&view, window, move |workspace, _, _: &CloseViewer, window, cx| {
-                editor.focus(window, cx);
-                workspace.viewer = None;
+            cx.subscribe_in(view, window, move |workspace, _, _: &CloseCover, window, cx| {
+                back.focus(window, cx);
+                workspace.cover = None;
                 cx.notify();
             });
         let left = cx.on_focus_out(&focus.clone(), window, move |workspace, _, window, cx| {
             // The focus also goes out when another window becomes active.
             if !focus.is_focused(window) {
-                workspace.viewer = None;
+                workspace.cover = None;
                 cx.notify();
             }
         });
-        self.viewer = Some(OpenViewer { view, _subscriptions: [closed, left] });
+        self.cover = Some(Cover { view: view.clone().into(), _subscriptions: [closed, left] });
         cx.notify();
     }
 
@@ -1243,6 +1271,12 @@ impl Render for Workspace {
                     settings.load_remote_images = !settings.load_remote_images;
                 });
             }))
+            .on_action(cx.listener(|workspace, _: &ToggleLineNumbers, _, cx| {
+                workspace.change_settings(cx, |settings| {
+                    settings.show_line_numbers = !settings.show_line_numbers;
+                });
+            }))
+            .on_action(cx.listener(Self::toggle_settings))
             .on_action(cx.listener(|workspace, _: &LargerText, _, cx| {
                 workspace.set_text_size(workspace.settings(cx).text_size + 1, cx);
             }))

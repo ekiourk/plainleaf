@@ -11,6 +11,7 @@ use crate::{
     colors::color,
     keys::{Dismiss, LargerText, NormalText, SmallerText},
     media::{Drawn, Figures, Media, Picture},
+    workspace::CloseCover,
 };
 
 const LARGEST: f32 = 8.0;
@@ -21,9 +22,6 @@ const MARGIN: f32 = 24.0;
 const CLICK: f32 = 4.0;
 /// The longest side of a redrawn diagram, in the screen's pixels.
 const LARGEST_SIDE: f32 = 4096.0;
-
-/// The user closed the picture.
-pub struct CloseViewer;
 
 pub struct Viewer {
     picture: Picture,
@@ -43,7 +41,7 @@ struct Grab {
     is_click: bool,
 }
 
-impl EventEmitter<CloseViewer> for Viewer {}
+impl EventEmitter<CloseCover> for Viewer {}
 
 impl Focusable for Viewer {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -111,7 +109,7 @@ impl Viewer {
 
     fn mouse_up(&mut self, cx: &mut Context<Self>) {
         if self.grab.take().is_some_and(|grab| grab.is_click) {
-            cx.emit(CloseViewer);
+            cx.emit(CloseCover);
         }
     }
 
@@ -164,7 +162,7 @@ impl Render for Viewer {
             .debug_selector(|| "viewer".into())
             .role(Role::Dialog)
             .aria_label("Picture")
-            .key_context("Picture")
+            .key_context("Cover")
             .track_focus(&self.focus)
             .absolute()
             .size_full()
@@ -180,7 +178,7 @@ impl Render for Viewer {
                     }
                 },
             )
-            .on_action(cx.listener(|_, _: &Dismiss, _, cx| cx.emit(CloseViewer)))
+            .on_action(cx.listener(|_, _: &Dismiss, _, cx| cx.emit(CloseCover)))
             .on_action(cx.listener(|viewer, _: &LargerText, _, cx| {
                 viewer.zoom(STEP, viewer.room.center(), cx);
             }))

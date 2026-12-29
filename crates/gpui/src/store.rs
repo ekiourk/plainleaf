@@ -3,6 +3,7 @@
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
     time::Duration,
 };
@@ -20,7 +21,12 @@ use plainleaf_app::{
     theme,
 };
 
-use crate::media::Media;
+use crate::{
+    keys,
+    media::Media,
+    menus,
+    shortcuts::{Chosen, Shortcuts},
+};
 
 /// How often unsaved work is copied.
 const KEEP_DRAFTS: Duration = Duration::from_secs(1);
@@ -46,6 +52,7 @@ pub struct Store {
     pub parts: Parts,
     pub media: Entity<Media>,
     pub settings: Settings,
+    pub shortcuts: Rc<Shortcuts>,
     folders: Folders,
     sessions: Vec<WeakEntity<Session>>,
     drafts: Vec<(u64, Draft)>,
@@ -74,8 +81,10 @@ impl Store {
             });
             let mut media = Media::new(parts.clone(), cx.svg_renderer(), palette, notify);
             media.load_remote_images = settings.load_remote_images;
+            media.show_line_numbers = settings.show_line_numbers;
             media
         });
+        let shortcuts = Rc::new(Shortcuts::new(&settings.shortcuts, cx));
         let store = cx.new(|cx: &mut Context<Self>| {
             cx.spawn(async move |this, cx| {
                 loop {
@@ -90,6 +99,7 @@ impl Store {
                 parts,
                 media,
                 settings,
+                shortcuts,
                 folders,
                 sessions: vec![],
                 kept: drafts.iter().map(|(id, _)| *id).collect(),
@@ -182,14 +192,26 @@ impl Store {
         cx.notify();
     }
 
+    pub fn change_shortcuts(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Chosen)) {
+        self.change_settings(cx, |settings| change(&mut settings.shortcuts));
+        self.shortcuts = Rc::new(Shortcuts::new(&self.settings.shortcuts, cx));
+        keys::bind(&self.shortcuts, cx);
+        // The menu bar shows the shortcuts too.
+        menus::install(cx);
+    }
+
     /// Updates colors and images after a setting or the system theme changed.
     pub fn apply_look(&mut self, cx: &mut Context<Self>) {
         let palette = palette(self.settings.appearance, cx.window_appearance());
-        let load_remote_images = self.settings.load_remote_images;
+        let Settings { load_remote_images, show_line_numbers, .. } = self.settings;
         self.media.update(cx, |media, cx| {
-            if media.palette != palette || media.load_remote_images != load_remote_images {
+            if media.palette != palette
+                || media.load_remote_images != load_remote_images
+                || media.show_line_numbers != show_line_numbers
+            {
                 media.palette = palette;
                 media.load_remote_images = load_remote_images;
+                media.show_line_numbers = show_line_numbers;
                 media.look += 1;
                 cx.notify();
             }

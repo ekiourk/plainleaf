@@ -7,7 +7,9 @@ use tempfile::TempDir;
 fn settings_survive_a_restart() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("deep/settings.json");
-    let settings = Settings { appearance: Appearance::Dark, text_size: 18, ..Settings::default() };
+    let shortcuts = [("save".to_owned(), "f5".to_owned())].into();
+    let appearance = Appearance::Dark;
+    let settings = Settings { appearance, text_size: 18, shortcuts, ..Settings::default() };
     settings.save(&path).unwrap();
     assert_eq!(Settings::load(&path), settings);
 }

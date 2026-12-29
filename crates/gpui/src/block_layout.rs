@@ -22,8 +22,9 @@ use crate::{
 pub const TEXT_FONT: &str = "Inter";
 pub const CODE_FONT: &str = "JetBrains Mono";
 
-/// Space for line numbers in Source.
+/// Space beside the text in Source, with and without line numbers.
 const GUTTER: f32 = 52.0;
+const NARROW_GUTTER: f32 = 20.0;
 const ITEM_INDENT: f32 = 26.0;
 const QUOTE_INDENT: f32 = 20.0;
 const CARD_PADDING: f32 = 14.0;
@@ -521,14 +522,16 @@ impl Builder<'_> {
             }
             _ => vec![],
         };
-        let width = input.width - GUTTER;
-        let text = self.text_box(projection, tokens, look, point(px(GUTTER), px(0.0)), width);
+        let has_numbers = self.media.show_line_numbers;
+        let gutter = if has_numbers { GUTTER } else { NARROW_GUTTER };
+        let width = input.width - gutter;
+        let text = self.text_box(projection, tokens, look, point(px(gutter), px(0.0)), width);
         let number_look = Look { color: self.palette.muted, bold: false, ..look };
         let mut number = input.first_line + 1;
         for line in &text.lines {
             let starts_line =
                 line.shown.start == 0 || text.projection.text[..line.shown.start].ends_with('\n');
-            if starts_line {
+            if starts_line && has_numbers {
                 let label = self.label(&number.to_string(), number_look);
                 let x = GUTTER - 18.0 - f32::from(label.width);
                 self.layout.labels.push((point(px(x), px(line.top)), line.height, label));

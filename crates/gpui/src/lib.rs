@@ -13,6 +13,8 @@ mod keys;
 mod languages;
 mod media;
 mod menus;
+mod settings_screen;
+mod shortcuts;
 mod sidebar;
 mod slash;
 mod store;
@@ -62,7 +64,7 @@ pub fn run(parts: Parts, launch: Launch) {
             eprintln!("plainleaf: could not load the fonts: {error}");
         }
         Store::install(parts, folders, cx);
-        keys::bind(cx);
+        keys::bind(&Store::global(cx).read(cx).shortcuts.clone(), cx);
         menus::install(cx);
         dialog::install(cx);
         cx.on_app_quit(|cx| {

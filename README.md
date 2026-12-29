@@ -78,7 +78,8 @@ sudo apt install build-essential clang cmake libwayland-dev libxkbcommon-x11-dev
 
 ## Shortcuts
 
-Use Command instead of Ctrl on macOS.
+Use Command instead of Ctrl on macOS. You can change most shortcuts in the
+settings (Ctrl+,). These are the usual ones:
 
 | Keys | Action |
 | --- | --- |
@@ -88,6 +89,7 @@ Use Command instead of Ctrl on macOS.
 | Ctrl+F, Ctrl+Alt+F | Find, replace |
 | Ctrl+B, I, E, K | Bold, italic, code, link |
 | Ctrl+Alt+1, 2, 3 | Headings |
+| Ctrl+Shift+7, 8, 9 | Numbered list, bullet list, task list |
 | `/` on an empty line | Insert a block |
 | Ctrl+click in Visual, click in Preview | Open a link, enlarge a picture or diagram |
 | Wheel, or Ctrl+Plus, Minus, 0 | Zoom an enlarged picture |

@@ -104,6 +104,7 @@ pub struct Media {
     last_diagram: Option<(String, Drawn)>,
     pub palette: Palette,
     pub load_remote_images: bool,
+    pub show_line_numbers: bool,
     /// Counts changes to how things look.
     pub look: u64,
     /// Set when something asked for wasn't ready.
@@ -144,6 +145,7 @@ impl Media {
             last_diagram: None,
             palette,
             load_remote_images: false,
+            show_line_numbers: true,
             look: 0,
             was_pending: false,
         }

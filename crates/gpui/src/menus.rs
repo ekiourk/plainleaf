@@ -6,7 +6,11 @@ use crate::keys::*;
 /// The menu bar on macOS. Other systems use the menu in the window.
 pub fn install(cx: &App) {
     cx.set_menus([
-        Menu::new("PlainLeaf").items([item("Quit PlainLeaf", Quit)]),
+        Menu::new("PlainLeaf").items([
+            item("Settings…", OpenSettings),
+            MenuItem::separator(),
+            item("Quit PlainLeaf", Quit),
+        ]),
         Menu::new("File").items([
             item("New", NewTab),
             item("New Window", NewWindow),
@@ -51,6 +55,7 @@ pub fn install(cx: &App) {
             MenuItem::separator(),
             item("Folder", ToggleSidebar),
             item("Outline", ToggleOutline),
+            item("Line Numbers", ToggleLineNumbers),
             MenuItem::separator(),
             item("Larger Text", LargerText),
             item("Smaller Text", SmallerText),

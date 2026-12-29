@@ -4,7 +4,10 @@ use gpui::{
     Action, Decorations, Modifiers, MouseButton, TestAppContext, Tiling, VisualTestContext, point,
     px,
 };
-use plainleaf_app::parts::Parts;
+use plainleaf_app::{
+    parts::Parts,
+    settings::{Appearance, Settings},
+};
 use plainleaf_core::Selection;
 use plainleaf_markdown::MarkdownParser;
 use plainleaf_render::{Figures, HtmlExporter, SyntectHighlighter};
@@ -61,8 +64,8 @@ fn start<'a>(
     let paths: Vec<_> = open.iter().map(|path| path.to_path_buf()).collect();
     let folders = files.folders();
     cx.update(|cx| {
-        keys::bind(cx);
         Store::install(parts(), folders, cx);
+        keys::bind(&Store::global(cx).read(cx).shortcuts.clone(), cx);
         // Real threads may not wake the test, so nothing is told when a
         // picture is ready.
         let media = Store::global(cx).read(cx).media.clone();
@@ -865,4 +868,115 @@ fn a_second_press_during_a_resize_makes_both_views_equal(cx: &mut TestAppContext
     cx.run_until_parked();
     let (left, right) = split_widths(&workspace, cx);
     assert!((left - right).abs() < 2.0, "{left} and {right}");
+}
+
+fn shows_settings(cx: &mut VisualTestContext) -> bool {
+    cx.debug_bounds("settings").is_some()
+}
+
+/// Clicks something in the settings.
+fn click(name: &'static str, cx: &mut VisualTestContext) {
+    let at = cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is on screen")).center();
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn kept_settings(files: &Files) -> Settings {
+    Settings::load(&files.folders().config.join("settings.json"))
+}
+
+#[gpui::test]
+fn the_settings_cover_the_text_until_escape(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (workspace, cx) = start(cx, &files, &[]);
+    act(OpenSettings, cx);
+    assert!(shows_settings(cx));
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("escape");
+    assert!(!shows_settings(cx));
+    assert_eq!(text(&workspace, cx), "");
+    cx.simulate_input("x");
+    assert_eq!(text(&workspace, cx), "x");
+}
+
+#[gpui::test]
+fn the_same_command_closes_the_settings(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (_, cx) = start(cx, &files, &[]);
+    act(OpenSettings, cx);
+    act(OpenSettings, cx);
+    assert!(!shows_settings(cx));
+}
+
+#[gpui::test]
+fn settings_are_changed_with_a_click_and_kept(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (_, cx) = start(cx, &files, &[]);
+    act(OpenSettings, cx);
+    for name in ["theme-Dark", "text-larger", "line-numbers", "remote-images"] {
+        click(name, cx);
+    }
+    assert!(shows_settings(cx));
+    let kept = kept_settings(&files);
+    assert_eq!(kept.appearance, Appearance::Dark);
+    assert_eq!(kept.text_size, 17);
+    assert!(!kept.show_line_numbers);
+    assert!(kept.load_remote_images);
+}
+
+#[gpui::test]
+fn a_shortcut_can_be_changed_by_pressing_it(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (workspace, cx) = start(cx, &files, &[]);
+    act(OpenSettings, cx);
+    click("shortcut-new-tab", cx);
+    cx.simulate_keystrokes("ctrl-shift-y");
+    assert_eq!(kept_settings(&files).shortcuts["new-tab"], "ctrl-shift-y");
+    assert_eq!(titles(&workspace, cx).len(), 1);
+    cx.simulate_keystrokes("escape");
+    cx.simulate_input("a");
+    cx.simulate_keystrokes("ctrl-shift-y");
+    assert_eq!(titles(&workspace, cx).len(), 2);
+    // The usual key does nothing now.
+    cx.simulate_input("b");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-n" } else { "ctrl-n" });
+    assert_eq!(titles(&workspace, cx).len(), 2);
+}
+
+#[gpui::test]
+fn a_shortcut_that_is_taken_is_refused_until_another_is_pressed(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (_, cx) = start(cx, &files, &[]);
+    act(OpenSettings, cx);
+    click("shortcut-new-tab", cx);
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-s" } else { "ctrl-s" });
+    assert!(cx.debug_bounds("shortcut-problem").is_some());
+    assert!(kept_settings(&files).shortcuts.is_empty());
+    cx.simulate_keystrokes("f5");
+    assert!(cx.debug_bounds("shortcut-problem").is_none());
+    assert_eq!(kept_settings(&files).shortcuts["new-tab"], "f5");
+}
+
+#[gpui::test]
+fn escape_stops_waiting_for_a_shortcut_and_keeps_the_settings_open(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (_, cx) = start(cx, &files, &[]);
+    act(OpenSettings, cx);
+    click("shortcut-new-tab", cx);
+    cx.simulate_keystrokes("escape");
+    assert!(shows_settings(cx));
+    cx.simulate_keystrokes("f5");
+    assert!(kept_settings(&files).shortcuts.is_empty());
+}
+
+#[gpui::test]
+fn a_shortcut_can_be_removed_and_reset(cx: &mut TestAppContext) {
+    let files = Files::new();
+    let (_, cx) = start(cx, &files, &[]);
+    act(OpenSettings, cx);
+    click("shortcut-new-tab", cx);
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(kept_settings(&files).shortcuts["new-tab"], "");
+    click("reset-new-tab", cx);
+    assert!(kept_settings(&files).shortcuts.is_empty());
 }

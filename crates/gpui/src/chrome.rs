@@ -28,9 +28,6 @@ const SIDE: f32 = 230.0;
 /// Narrower windows hide the outline.
 const OUTLINE_FROM: f32 = 900.0;
 
-/// The name of the key that `secondary` stands for.
-const SECONDARY: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
-
 impl Workspace {
     pub fn render_window(&self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let palette = self.store.read(cx).media.read(cx).palette.clone();
@@ -71,7 +68,7 @@ impl Workspace {
             .bg(color(palette.panel))
             .child(self.render_top(&palette, window, cx))
             .when(self.layout != Layout::Preview, |window| {
-                window.child(self.render_format_bar(&palette))
+                window.child(self.render_format_bar(&palette, cx))
             })
             .children(self.find.as_ref().map(|find| self.render_find(find, &palette, cx)))
             .children(self.render_notice(&palette, cx))
@@ -86,7 +83,7 @@ impl Workspace {
                     })
                     .child(views.flex_1().min_w_0().h_full().flex())
                     .when(shows_outline, |body| body.child(self.render_outline(&palette, cx)))
-                    .children(self.viewer.as_ref().map(|viewer| viewer.view.clone())),
+                    .children(self.cover.as_ref().map(|cover| cover.view.clone())),
             )
             .child(self.render_status(&palette, cx))
             .when(self.is_resizing, |window| window.child(resize_area(cx)));
@@ -119,23 +116,26 @@ impl Workspace {
             .border_b_1()
             .border_color(color(palette.border));
         let layouts = [
-            ("Source", Layout::Source, "1"),
-            ("Split", Layout::Split, "2"),
-            ("Preview", Layout::Preview, "3"),
-            ("Visual", Layout::Visual, "4"),
+            ("Source", Layout::Source),
+            ("Split", Layout::Split),
+            ("Preview", Layout::Preview),
+            ("Visual", Layout::Visual),
         ];
-        let switch = layouts.into_iter().map(|(name, layout, key)| {
-            let is_active = self.layout == layout;
-            button(name, format!("{name} ({SECONDARY}+{key})"), palette)
-                .aria_toggled(if is_active { Toggled::True } else { Toggled::False })
-                .when(is_active, |button| {
-                    button.bg(color(palette.background)).font_weight(FontWeight::SEMIBOLD)
-                })
-                .child(name)
-                .on_click(act(SetLayout(layout)))
-        });
-        let open = format!("Open ({SECONDARY}+O)");
-        let save = format!("Save ({SECONDARY}+S)");
+        let switch: Vec<_> = layouts
+            .into_iter()
+            .map(|(name, layout)| {
+                let is_active = self.layout == layout;
+                button(name, self.hint(name, &SetLayout(layout), cx), palette)
+                    .aria_toggled(if is_active { Toggled::True } else { Toggled::False })
+                    .when(is_active, |button| {
+                        button.bg(color(palette.background)).font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .child(name)
+                    .on_click(act(SetLayout(layout)))
+            })
+            .collect();
+        let open = self.hint("Open", &OpenFile, cx);
+        let save = self.hint("Save", &Save, cx);
         bar.when(has_own_frame, |bar| self.movable(bar, cx))
             .children(left)
             .child(icon_button("sidebar", "Folder", palette).on_click(act(ToggleSidebar)))
@@ -284,48 +284,58 @@ impl Workspace {
             .child(icon_button("plus", "New document", palette).on_click(act(NewTab)))
     }
 
+    /// A name with the action's shortcut.
+    fn hint(&self, name: &str, action: &dyn Action, cx: &App) -> String {
+        match self.store.read(cx).shortcuts.hint(action) {
+            Some(keys) => format!("{name} ({keys})"),
+            None => name.to_owned(),
+        }
+    }
+
     fn render_menu(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let settings = self.settings(cx);
+        let shortcuts = self.store.read(cx).shortcuts.clone();
         let tick = |is_on: bool, name: &str| {
             if is_on { format!("✓ {name}") } else { name.to_owned() }
         };
         let appearance = |name, value| {
-            (tick(settings.appearance == value, name), "", Some(SetAppearance(value).boxed_clone()))
+            (tick(settings.appearance == value, name), Some(SetAppearance(value).boxed_clone()))
         };
-        let line = || (String::new(), "", None);
+        let line = || (String::new(), None);
         let mut items: Vec<MenuRow> = vec![
-            ("New window".into(), "Shift+N", Some(Box::new(NewWindow))),
-            ("Open folder…".into(), "Shift+O", Some(Box::new(OpenFolder))),
-            ("Reopen closed tab".into(), "Shift+T", Some(Box::new(ReopenTab))),
-            ("Save as…".into(), "Shift+S", Some(Box::new(SaveAs))),
-            ("Export as HTML…".into(), "Shift+E", Some(Box::new(ExportHtml))),
+            ("New window".into(), Some(Box::new(NewWindow))),
+            ("Open folder…".into(), Some(Box::new(OpenFolder))),
+            ("Reopen closed tab".into(), Some(Box::new(ReopenTab))),
+            ("Save as…".into(), Some(Box::new(SaveAs))),
+            ("Export as HTML…".into(), Some(Box::new(ExportHtml))),
             line(),
-            ("Find".into(), "F", Some(Box::new(Find))),
-            ("Find and replace".into(), "Alt+F", Some(Box::new(Replace))),
+            ("Find".into(), Some(Box::new(Find))),
+            ("Find and replace".into(), Some(Box::new(Replace))),
             line(),
             appearance("System theme", Appearance::System),
             appearance("Light theme", Appearance::Light),
             appearance("Dark theme", Appearance::Dark),
-            ("Larger text".into(), "+", Some(Box::new(LargerText))),
-            ("Smaller text".into(), "−", Some(Box::new(SmallerText))),
+            ("Larger text".into(), Some(Box::new(LargerText))),
+            ("Smaller text".into(), Some(Box::new(SmallerText))),
             (
                 tick(settings.load_remote_images, "Load images from the web"),
-                "",
                 Some(Box::new(ToggleRemoteImages)),
             ),
         ];
+        items.push(("Settings…".into(), Some(Box::new(OpenSettings))));
         if !settings.recent_files.is_empty() {
             items.push(line());
         }
         for path in &settings.recent_files {
             let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
-            items.push((name.into_owned(), "", Some(Box::new(OpenRecent(path.clone())))));
+            items.push((name.into_owned(), Some(Box::new(OpenRecent(path.clone())))));
         }
-        let rows = items.into_iter().enumerate().map(|(index, (name, key, action))| {
+        let rows = items.into_iter().enumerate().map(|(index, (name, action))| {
             let Some(action) = action else {
                 let line = div().h(px(1.0)).my_1().bg(color(palette.border));
                 return line.into_any_element();
             };
+            let keys = shortcuts.hint(&*action);
             div()
                 .id(("menu-item", index))
                 .role(Role::MenuItem)
@@ -339,10 +349,9 @@ impl Workspace {
                 .cursor_pointer()
                 .hover(|row| row.bg(color(palette.selection)))
                 .child(div().truncate().child(name))
-                .when(!key.is_empty(), |row| {
-                    let key = format!("{SECONDARY}+{key}");
-                    row.child(div().flex_none().text_color(color(palette.muted)).child(key))
-                })
+                .children(
+                    keys.map(|keys| div().flex_none().text_color(color(palette.muted)).child(keys)),
+                )
                 .on_click(cx.listener(move |workspace, _, window, cx| {
                     workspace.shows_menu = false;
                     window.dispatch_action(action.boxed_clone(), cx);
@@ -391,7 +400,7 @@ impl Workspace {
             })
     }
 
-    fn render_format_bar(&self, palette: &Palette) -> impl IntoElement + use<> {
+    fn render_format_bar(&self, palette: &Palette, cx: &App) -> impl IntoElement + use<> {
         let editor = self.main_editor().clone();
         let run = move |format: Format| {
             let editor = editor.clone();
@@ -402,20 +411,15 @@ impl Workspace {
                 });
             }
         };
-        let text = |label: &'static str, name: &'static str, key: &str, format| {
-            let hint = if key.is_empty() {
-                name.to_owned()
-            } else {
-                format!("{name} ({SECONDARY}+{key})")
-            };
-            button(name, hint, palette)
+        let text = |label: &'static str, name: &'static str, format| {
+            button(name, self.hint(name, &format, cx), palette)
                 .min_w(px(28.0))
                 .justify_center()
                 .child(label)
                 .on_click(run(format))
         };
         let icon = |file, name: &'static str, format| {
-            icon_button(file, name, palette).on_click(run(format))
+            icon_button(file, self.hint(name, &format, cx), palette).on_click(run(format))
         };
         let gap = || div().w(px(1.0)).h(px(16.0)).mx_1().bg(color(palette.border));
         div()
@@ -429,28 +433,28 @@ impl Workspace {
             .h(px(36.0))
             .border_b_1()
             .border_color(color(palette.border))
-            .child(text("H1", "Heading 1", "Alt+1", Format::Heading(1)))
-            .child(text("H2", "Heading 2", "Alt+2", Format::Heading(2)))
-            .child(text("H3", "Heading 3", "Alt+3", Format::Heading(3)))
+            .child(text("H1", "Heading 1", Format::Heading(1)))
+            .child(text("H2", "Heading 2", Format::Heading(2)))
+            .child(text("H3", "Heading 3", Format::Heading(3)))
             .child(gap())
-            .child(text("B", "Bold", "B", Format::Bold).font_weight(FontWeight::SEMIBOLD))
-            .child(text("I", "Italic", "I", Format::Italic).italic())
-            .child(text("S", "Strikethrough", "Shift+X", Format::Strike).line_through())
-            .child(text("H", "Highlight", "Shift+H", Format::Highlight).child(
+            .child(text("B", "Bold", Format::Bold).font_weight(FontWeight::SEMIBOLD))
+            .child(text("I", "Italic", Format::Italic).italic())
+            .child(text("S", "Strikethrough", Format::Strike).line_through())
+            .child(text("H", "Highlight", Format::Highlight).child(
                 div().absolute().bottom(px(4.0)).w(px(12.0)).h(px(2.0)).bg(color(palette.warning)),
             ))
             .child(icon("code", "Inline code", Format::Code))
             .child(icon("link", "Link", Format::Link))
             .child(gap())
             .child(icon("bullets", "Bullet list", Format::BulletList))
-            .child(text("1.", "Numbered list", "Shift+7", Format::NumberedList))
+            .child(text("1.", "Numbered list", Format::NumberedList))
             .child(icon("tasks", "Task list", Format::TaskList))
             .child(icon("quote", "Quote", Format::Quote))
             .child(gap())
-            .child(text("{ }", "Code block", "", Format::Insert(Snippet::Code)))
+            .child(text("{ }", "Code block", Format::Insert(Snippet::Code)))
             .child(icon("table", "Table", Format::Insert(Snippet::Table { columns: 3, rows: 2 })))
             .child(icon("diagram", "Diagram", Format::Insert(Snippet::Mermaid)))
-            .child(text("∑", "Math", "", Format::Insert(Snippet::Math)))
+            .child(text("∑", "Math", Format::Insert(Snippet::Math)))
     }
 
     fn render_find(
@@ -688,8 +692,8 @@ impl Workspace {
     }
 }
 
-/// A name, a key, and what to do. Without an action it's a line.
-type MenuRow = (String, &'static str, Option<Box<dyn Action>>);
+/// A name and what to do. Without an action it's a line.
+type MenuRow = (String, Option<Box<dyn Action>>);
 
 /// The edge between the halves of the split view.
 fn divider(cx: &mut Context<Workspace>) -> Stateful<Div> {
@@ -755,11 +759,11 @@ struct DraggedTab {
 }
 
 /// Runs an action where the keyboard focus is.
-fn act(action: impl Action) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+pub fn act(action: impl Action) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
     move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx)
 }
 
-fn icon(name: &str, palette: &Palette) -> impl IntoElement + use<> {
+pub fn icon(name: &str, palette: &Palette) -> impl IntoElement + use<> {
     svg()
         .path(format!("icons/{name}.svg"))
         .flex_none()
@@ -767,7 +771,7 @@ fn icon(name: &str, palette: &Palette) -> impl IntoElement + use<> {
         .text_color(color(palette.muted))
 }
 
-fn button(
+pub fn button(
     id: impl Into<ElementId>,
     hint: impl Into<SharedString>,
     palette: &Palette,
@@ -792,7 +796,7 @@ fn button(
         .tooltip(move |_, cx| cx.new(|_| Tip { text: shown.clone(), palette: tip.clone() }).into())
 }
 
-fn icon_button(
+pub fn icon_button(
     file: &'static str,
     hint: impl Into<SharedString>,
     palette: &Palette,

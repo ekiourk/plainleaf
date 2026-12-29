@@ -202,3 +202,31 @@ fn code_without_fences_offers_no_languages(cx: &mut TestAppContext) {
     let controls: Vec<_> = layout.controls.iter().map(|(_, control)| *control).collect();
     assert_eq!(controls, [Control::Copy]);
 }
+
+#[gpui::test]
+fn source_text_uses_the_space_of_hidden_line_numbers(cx: &mut TestAppContext) {
+    let display =
+        DisplayDocument::new(MarkdownParser::default().update(&Text::new("a"), &[]).blocks);
+    let left = |show_line_numbers, cx: &mut TestAppContext| {
+        cx.add_empty_window().update(|window, cx| {
+            let mut media = Media::new(parts(), cx.svg_renderer(), theme::light(), Arc::new(|| {}));
+            media.show_line_numbers = show_line_numbers;
+            let input = BlockInput {
+                block: display.block(0),
+                source: "a",
+                view: ViewKind::Source,
+                reveal: Reveal::Nothing,
+                width: WIDTH,
+                text_size: 16.0,
+                is_gap: false,
+                section: None,
+                first_line: 0,
+                folder: None,
+            };
+            let layout = BlockLayout::new(&input, &mut media, window);
+            (layout.caret(0).x, layout.labels.len())
+        })
+    };
+    assert_eq!(left(true, cx), (52.0, 1));
+    assert_eq!(left(false, cx), (20.0, 0));
+}
